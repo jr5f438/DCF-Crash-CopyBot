@@ -4,11 +4,16 @@ import { storage } from "./storage";
 import { api } from "@shared/routes";
 import { z } from "zod";
 
+import { solanaListener } from "./solana";
+
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
   
+  // Start the listener when the app starts
+  solanaListener.start().catch(console.error);
+
   app.get(api.settings.get.path, async (req, res) => {
     const config = await storage.getSettings();
     if (!config) {
