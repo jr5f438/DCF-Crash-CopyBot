@@ -1,19 +1,22 @@
 import {
   Connection, PublicKey, Keypair, Transaction, TransactionInstruction,
   VersionedTransaction, MessageV0, AddressLookupTableAccount,
-  sendAndConfirmTransaction, ComputeBudgetProgram
+  sendAndConfirmTransaction, ComputeBudgetProgram, SystemProgram
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import { storage } from "./storage";
 
 const DCF_PROGRAM_ID = new PublicKey("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E");
 const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey("ComputeBudget111111111111111111111111111111");
+const CLAIM_DISCRIMINATOR = Buffer.from('3ec6d6c1d59f6cd2', 'hex');
+const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
 
 export class SolanaListener {
   private connection: Connection | null = null;
   private subscriptionId: number | null = null;
   private wallet: Keypair | null = null;
   private isProcessing = false;
+  private botPlayerStatePda: PublicKey | null = null;
 
   constructor() {
     if (process.env.SOLANA_PRIVATE_KEY) {
@@ -50,6 +53,16 @@ export class SolanaListener {
     console.log(`[SYSTEM] Bot wallet: ${this.wallet?.publicKey.toBase58() || 'NOT SET'}`);
     console.log(`[SYSTEM] Max bet: ${settings.maxBet} SOL, Multiplier: ${settings.multiplier}x`);
 
+    if (this.wallet) {
+      this.findBotPlayerStatePda().then(pda => {
+        if (pda) {
+          console.log(`[SYSTEM] Bot player state PDA: ${pda.toBase58()}`);
+        } else {
+          console.log(`[SYSTEM] Bot player state PDA not found yet (will search when needed)`);
+        }
+      }).catch(() => {});
+    }
+
     this.subscriptionId = this.connection.onLogs(
       targetWallet,
       async (logs, ctx) => {
@@ -62,15 +75,12 @@ export class SolanaListener {
         const logString = logs.logs.join("\n");
         console.log(`[DETECT] Activity: ${logs.signature.slice(0, 20)}...`);
 
-        const isBet = logString.includes("Instruction: Join") ||
-                      logString.includes("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E");
+        const isBet = logString.includes("Instruction: Join");
+        const isClaim = logString.includes("Instruction: Claim");
+        const isDistroRewards = logString.includes("Instruction: DistroRewards") ||
+                                logString.includes("Program log: Sending rewards");
 
-        const isCashout = logString.includes("Program log: Sending rewards") ||
-                          logString.includes("Instruction: Claim") ||
-                          logString.includes("Instruction: DistroRewards") ||
-                          logString.includes("Instruction: Settle");
-
-        if (isBet && this.wallet && !isCashout) {
+        if (isBet && this.wallet && !isClaim && !isDistroRewards) {
           this.isProcessing = true;
           try {
             await this.replicateBet(logs.signature, settings);
@@ -79,10 +89,17 @@ export class SolanaListener {
           }
         }
 
-        if (isCashout && this.wallet) {
+        if (isDistroRewards && this.wallet) {
+          this.extractBotPdaFromDistro(logs.signature).catch(e => {
+            console.log(`[WARN] Failed to extract PDA from DistroRewards: ${e.message}`);
+          });
+          console.log(`[INFO] DistroRewards detected (dealer settlement) - skipping replication`);
+        }
+
+        if (isClaim && this.wallet && !isDistroRewards) {
           this.isProcessing = true;
           try {
-            await this.replicateCashout(logs.signature, settings);
+            await this.replicateClaim(logs.signature, settings);
           } finally {
             this.isProcessing = false;
           }
@@ -126,7 +143,7 @@ export class SolanaListener {
         return;
       }
 
-      await this.processAndSend(tx, targetSignature, settings);
+      await this.processAndSendBet(tx, targetSignature, settings);
     } catch (e: any) {
       console.error(`[ERROR] Replication failed:`, e.message);
       await storage.createTrade({
@@ -140,10 +157,10 @@ export class SolanaListener {
     }
   }
 
-  private async replicateCashout(targetSignature: string, settings: any) {
+  private async replicateClaim(targetSignature: string, settings: any) {
     if (!this.connection || !this.wallet) return;
 
-    console.log(`[ACTION] Replicating cashout from TX: ${targetSignature.slice(0, 20)}...`);
+    console.log(`[ACTION] Replicating Claim from TX: ${targetSignature.slice(0, 20)}...`);
 
     try {
       await new Promise(resolve => setTimeout(resolve, 1500));
@@ -154,7 +171,7 @@ export class SolanaListener {
       });
 
       if (!tx || !tx.meta) {
-        console.log(`[WARN] Cashout TX not available yet, retrying in 3s...`);
+        console.log(`[WARN] Claim TX not available yet, retrying in 3s...`);
         await new Promise(resolve => setTimeout(resolve, 3000));
         tx = await this.connection!.getTransaction(targetSignature, {
           maxSupportedTransactionVersion: 0,
@@ -163,17 +180,218 @@ export class SolanaListener {
       }
 
       if (!tx || !tx.meta) {
-        console.log(`[ERROR] Could not fetch cashout transaction`);
+        console.log(`[ERROR] Could not fetch target Claim TX`);
         return;
       }
 
-      await this.processAndSend(tx, targetSignature, settings, "cashout");
+      const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+      const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
+      if (dcfIdx === -1) {
+        console.log(`[ERROR] DCF program not found in Claim TX`);
+        return;
+      }
+
+      const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
+                                    (tx.transaction.message as any).instructions;
+
+      let gameIdBytes: Buffer | null = null;
+      for (const ix of compiledInstructions) {
+        const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
+        if (progIdx !== dcfIdx) continue;
+
+        let data: Buffer;
+        if (typeof ix.data === 'string') {
+          data = Buffer.from(bs58.decode(ix.data));
+        } else {
+          data = Buffer.from(ix.data);
+        }
+
+        if (data.length === 10 && data.subarray(0, 8).equals(CLAIM_DISCRIMINATOR)) {
+          gameIdBytes = Buffer.from(data.subarray(8, 10));
+          const gameId = gameIdBytes.readUInt16LE(0);
+          console.log(`[DEBUG] Extracted game_id=${gameId} from target Claim`);
+          break;
+        }
+      }
+
+      if (!gameIdBytes) {
+        console.log(`[ERROR] Could not extract game_id from Claim TX`);
+        return;
+      }
+
+      const botPda = await this.findBotPlayerStatePda();
+      if (!botPda) {
+        console.log(`[ERROR] Could not find bot's player state PDA - cannot claim`);
+        return;
+      }
+
+      console.log(`[DEBUG] Using bot PDA: ${botPda.toBase58()}`);
+
+      const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
+
+      const claimInstruction = new TransactionInstruction({
+        keys: [
+          { pubkey: botPda, isSigner: false, isWritable: true },
+          { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
+          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        ],
+        programId: DCF_PROGRAM_ID,
+        data: claimData,
+      });
+
+      const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
+      const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
+
+      const transaction = new Transaction();
+      transaction.add(computeUnitLimit);
+      transaction.add(computeUnitPrice);
+      transaction.add(claimInstruction);
+
+      console.log(`[EXEC] Sending Claim TX (3 accounts, 10B data)...`);
+
+      const signature = await sendAndConfirmTransaction(
+        this.connection,
+        transaction,
+        [this.wallet],
+        { commitment: 'confirmed', skipPreflight: true }
+      );
+
+      console.log(`[SUCCESS] Claim replicated! TX: ${signature}`);
+
+      const claimLogs = await this.connection.getTransaction(signature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+      let claimedAmount: number | null = null;
+      if (claimLogs?.meta?.logMessages) {
+        for (const log of claimLogs.meta.logMessages) {
+          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          if (match) {
+            claimedAmount = parseInt(match[1]) / 1e9;
+            console.log(`[INFO] Claimed ${claimedAmount} SOL`);
+          }
+        }
+      }
+
     } catch (e: any) {
-      console.error(`[ERROR] Cashout replication failed:`, e.message);
+      console.error(`[ERROR] Claim replication failed:`, e.message);
     }
   }
 
-  private async processAndSend(tx: any, targetSignature: string, settings: any, txType: "bet" | "cashout" = "bet") {
+  private async extractBotPdaFromDistro(signature: string) {
+    if (!this.connection || !this.wallet || this.botPlayerStatePda) return;
+
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    const tx = await this.connection.getTransaction(signature, {
+      maxSupportedTransactionVersion: 0,
+      commitment: 'confirmed'
+    });
+
+    if (!tx || !tx.meta) return;
+
+    const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+    const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
+    if (dcfIdx === -1) return;
+
+    const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
+                                  (tx.transaction.message as any).instructions;
+
+    for (const ix of compiledInstructions) {
+      const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
+      if (progIdx !== dcfIdx) continue;
+
+      const accountIdxs = ix.accounts || ix.accountKeyIndexes || [];
+      let data: Buffer;
+      if (typeof ix.data === 'string') {
+        data = Buffer.from(bs58.decode(ix.data));
+      } else {
+        data = Buffer.from(ix.data);
+      }
+
+      if (data.length === 28 && data.subarray(0, 8).equals(DISTRO_REWARDS_DISCRIMINATOR) && accountIdxs.length === 6) {
+        const playerWallet = allKeys[accountIdxs[3]];
+        if (playerWallet && playerWallet.equals(this.wallet.publicKey)) {
+          this.botPlayerStatePda = allKeys[accountIdxs[1]];
+          console.log(`[INFO] Found bot PDA from DistroRewards batch: ${this.botPlayerStatePda.toBase58()}`);
+          return;
+        }
+      }
+    }
+  }
+
+  private async findBotPlayerStatePda(): Promise<PublicKey | null> {
+    if (this.botPlayerStatePda) return this.botPlayerStatePda;
+    if (!this.connection || !this.wallet) return null;
+
+    console.log(`[INFO] Searching for bot's player state PDA...`);
+
+    try {
+      const sigs = await this.connection.getSignaturesForAddress(this.wallet.publicKey, { limit: 20 });
+
+      for (const sig of sigs) {
+        await new Promise(r => setTimeout(r, 300));
+
+        let tx;
+        try {
+          tx = await this.connection!.getTransaction(sig.signature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed'
+          });
+        } catch {
+          continue;
+        }
+
+        if (!tx || !tx.meta) continue;
+        if (tx.meta.err) continue;
+
+        const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+        const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
+        if (dcfIdx === -1) continue;
+
+        const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
+                                      (tx.transaction.message as any).instructions;
+
+        for (const ix of compiledInstructions) {
+          const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
+          if (progIdx !== dcfIdx) continue;
+
+          const accountIdxs = ix.accounts || ix.accountKeyIndexes || [];
+          let data: Buffer;
+          if (typeof ix.data === 'string') {
+            data = Buffer.from(bs58.decode(ix.data));
+          } else {
+            data = Buffer.from(ix.data);
+          }
+
+          if (data.length === 10 && data.subarray(0, 8).equals(CLAIM_DISCRIMINATOR) && accountIdxs.length === 3) {
+            const walletAccount = allKeys[accountIdxs[1]];
+            if (walletAccount && walletAccount.equals(this.wallet!.publicKey)) {
+              this.botPlayerStatePda = allKeys[accountIdxs[0]];
+              console.log(`[INFO] Found bot PDA from previous Claim: ${this.botPlayerStatePda.toBase58()}`);
+              return this.botPlayerStatePda;
+            }
+          }
+
+          if (data.length === 28 && data.subarray(0, 8).equals(DISTRO_REWARDS_DISCRIMINATOR) && accountIdxs.length === 6) {
+            const walletAccount = allKeys[accountIdxs[3]];
+            if (walletAccount && walletAccount.equals(this.wallet!.publicKey)) {
+              this.botPlayerStatePda = allKeys[accountIdxs[1]];
+              console.log(`[INFO] Found bot PDA from DistroRewards: ${this.botPlayerStatePda.toBase58()}`);
+              return this.botPlayerStatePda;
+            }
+          }
+        }
+      }
+    } catch (e: any) {
+      console.log(`[WARN] Error searching for bot PDA: ${e.message?.slice(0, 200)}`);
+    }
+
+    console.log(`[WARN] Bot player state PDA not found in recent transactions`);
+    return null;
+  }
+
+  private async processAndSendBet(tx: any, targetSignature: string, settings: any) {
     if (!this.connection || !this.wallet) return;
 
     const message = tx.transaction.message;
@@ -320,7 +538,7 @@ export class SolanaListener {
     let signature: string;
 
     if (isVersioned && hasALTs && message.addressTableLookups?.length > 0) {
-      console.log(`[EXEC] Sending ${txType} as v0 VersionedTransaction with ALTs...`);
+      console.log(`[EXEC] Sending bet as v0 VersionedTransaction with ALTs...`);
 
       const lookupTableAccounts: AddressLookupTableAccount[] = [];
       for (const lookup of message.addressTableLookups) {
@@ -354,7 +572,7 @@ export class SolanaListener {
         lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
       }, 'confirmed');
     } else {
-      console.log(`[EXEC] Sending ${txType} as legacy Transaction (${keys.length} accounts, ${instructionData.length}B data)...`);
+      console.log(`[EXEC] Sending bet as legacy Transaction (${keys.length} accounts, ${instructionData.length}B data)...`);
 
       const transaction = new Transaction();
       allInstructions.forEach(ix => transaction.add(ix));
@@ -366,20 +584,16 @@ export class SolanaListener {
       );
     }
 
-    if (txType === "bet") {
-      await storage.createTrade({
-        originalTxSignature: targetSignature,
-        copiedTxSignature: signature,
-        status: "success",
-        amount: betAmount.toString(),
-        cashoutMultiplier: null,
-        profit: null,
-        errorMessage: null,
-      });
-      console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
-    } else {
-      console.log(`[SUCCESS] DCF cashout replicated! TX: ${signature}`);
-    }
+    await storage.createTrade({
+      originalTxSignature: targetSignature,
+      copiedTxSignature: signature,
+      status: "success",
+      amount: betAmount.toString(),
+      cashoutMultiplier: null,
+      profit: null,
+      errorMessage: null,
+    });
+    console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
   }
 
   private resolveAllAccountKeys(message: any, meta: any): PublicKey[] {
