@@ -73,30 +73,7 @@ export async function registerRoutes(
   async function seed() {
     const existing = await storage.getTrades();
     if (existing.length === 0) {
-      await storage.createTrade({
-        originalTxSignature: "5x8...",
-        copiedTxSignature: "3d9...",
-        status: "success",
-        amount: "0.5",
-        cashoutMultiplier: "2.0",
-        profit: "0.5",
-      });
-      await storage.createTrade({
-        originalTxSignature: "2f4...",
-        copiedTxSignature: "7c1...",
-        status: "success",
-        amount: "1.0",
-        cashoutMultiplier: "1.5",
-        profit: "0.5",
-      });
-      await storage.createTrade({
-        originalTxSignature: "9a2...",
-        copiedTxSignature: "1e8...",
-        status: "failed",
-        amount: "0.5",
-        cashoutMultiplier: "0.0",
-        profit: "-0.5",
-      });
+      // Data cleared by user request. No initial seeds.
     }
   }
   seed().catch(console.error);
