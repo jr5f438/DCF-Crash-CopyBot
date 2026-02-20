@@ -65,14 +65,29 @@ export class SolanaListener {
         const isBet = logString.includes("Instruction:") || 
                       logString.includes("Program log:") ||
                       logString.toLowerCase().includes("bet") || 
-                      logString.toLowerCase().includes("place") ||
+                      logString.toLowerCase().includes("place") || 
                       logString.toLowerCase().includes("init") ||
-                      logString.includes("D6X9pm65p7NuWrgrYQUNU1M4qvAA7ASz4GWymGuPYrtw");
+                      logString.toLowerCase().includes("distro") ||
+                      logString.includes("D6X9pm65p7NuWrgrYQUNU1M4qvAA7ASz4GWymGuPYrtw") ||
+                      logString.includes("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E") ||
+                      logString.includes("rugged") ||
+                      logString.includes("Program log: Instruction: ") ||
+                      logString.includes("DistroRewards") ||
+                      logString.includes("Program log: Player") ||
+                      logString.includes("Program log: Rewarding players") ||
+                      logString.includes("Instruction: DistroRewards");
         
         const isCashout = logString.toLowerCase().includes("cashout") || 
                           logString.toLowerCase().includes("claim") || 
-                          logString.toLowerCase().includes("settle") ||
-                          logString.toLowerCase().includes("exit");
+                          logString.toLowerCase().includes("settle") || 
+                          logString.toLowerCase().includes("exit") ||
+                          logString.includes("DistroRewards") ||
+                          logString.includes("rugged") ||
+                          logString.includes("Instruction: Settle") ||
+                          logString.includes("Instruction: Claim") ||
+                          logString.includes("Instruction: DistroRewards") ||
+                          logString.includes("Program log: Rewarding players") ||
+                          logString.includes("Program log: Player got rugged");
 
         if (isBet && this.wallet) {
           console.log("[ACTION] Bet detected! Copying...");
