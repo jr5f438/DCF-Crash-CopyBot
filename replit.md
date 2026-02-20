@@ -35,7 +35,11 @@ Preferred communication style: Simple, everyday language.
 - **SolanaListener class**: Subscribes to on-chain logs for a target wallet using `@solana/web3.js` WebSocket subscriptions
 - **Program monitored**: `DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E` (DCF program)
 - **Bot wallet**: Loaded from `SOLANA_PRIVATE_KEY` environment variable (base58-encoded secret key)
-- **Copy mechanism**: Detects target wallet transactions, reconstructs and submits similar transactions with configurable multiplier/max bet
+- **Copy mechanism**: 
+  - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet
+  - **Cashout (Claim)**: In DCF Crash, cashouts are dealer-settled via DistroRewards batch TXs (not player-initiated). Bot's `handleDistroRewards` method parses DistroRewards instructions, finds target by matching accounts[3], extracts game_id from instruction data bytes[8..10], then submits bot's own Claim instruction
+  - **DistroRewards structure**: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
+  - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from successful TXs, cached in memory)
 - **RPC support**: Configurable RPC URL with API key support for Helius and QuikNode providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 

@@ -90,10 +90,13 @@ export class SolanaListener {
         }
 
         if (isDistroRewards && this.wallet) {
-          this.extractBotPdaFromDistro(logs.signature).catch(e => {
-            console.log(`[WARN] Failed to extract PDA from DistroRewards: ${e.message}`);
-          });
-          console.log(`[INFO] DistroRewards detected (dealer settlement) - skipping replication`);
+          console.log(`[DETECT] DistroRewards (dealer settlement) detected`);
+          this.isProcessing = true;
+          try {
+            await this.handleDistroRewards(logs.signature, settings);
+          } finally {
+            this.isProcessing = false;
+          }
         }
 
         if (isClaim && this.wallet && !isDistroRewards) {
@@ -275,6 +278,160 @@ export class SolanaListener {
 
     } catch (e: any) {
       console.error(`[ERROR] Claim replication failed:`, e.message);
+    }
+  }
+
+  private async handleDistroRewards(distroSignature: string, settings: any) {
+    if (!this.connection || !this.wallet) return;
+
+    try {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+
+      let tx = await this.connection.getTransaction(distroSignature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+
+      if (!tx || !tx.meta) {
+        console.log(`[WARN] DistroRewards TX not available yet, retrying in 3s...`);
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        tx = await this.connection!.getTransaction(distroSignature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed'
+        });
+      }
+
+      if (!tx || !tx.meta) {
+        console.log(`[ERROR] Could not fetch DistroRewards TX`);
+        return;
+      }
+
+      const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+      const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
+      if (dcfIdx === -1) return;
+
+      const targetWallet = new PublicKey(settings.targetWallet);
+      const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
+                                    (tx.transaction.message as any).instructions;
+
+      let targetGameId: number | null = null;
+      let botPdaFromBatch: PublicKey | null = null;
+
+      for (const ix of compiledInstructions) {
+        const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
+        if (progIdx !== dcfIdx) continue;
+
+        const accountIdxs = ix.accounts || ix.accountKeyIndexes || [];
+        let data: Buffer;
+        if (typeof ix.data === 'string') {
+          data = Buffer.from(bs58.decode(ix.data));
+        } else {
+          data = Buffer.from(ix.data);
+        }
+
+        if (data.length === 28 && data.subarray(0, 8).equals(DISTRO_REWARDS_DISCRIMINATOR) && accountIdxs.length === 6) {
+          const playerWallet = allKeys[accountIdxs[3]];
+          const playerStatePda = allKeys[accountIdxs[1]];
+          const gameId = data.readUInt16LE(8);
+
+          if (playerWallet && playerWallet.equals(targetWallet) && targetGameId === null) {
+            targetGameId = gameId;
+            console.log(`[INFO] Found target in DistroRewards batch: game_id=${gameId}`);
+          }
+
+          if (playerWallet && playerWallet.equals(this.wallet.publicKey)) {
+            botPdaFromBatch = playerStatePda;
+            if (!this.botPlayerStatePda) {
+              this.botPlayerStatePda = botPdaFromBatch;
+              console.log(`[INFO] Discovered bot PDA from DistroRewards: ${botPdaFromBatch.toBase58()}`);
+            }
+          }
+        }
+      }
+
+      if (targetGameId === null) {
+        console.log(`[INFO] Target wallet not found in DistroRewards batch - not relevant`);
+        return;
+      }
+
+      const botPda = this.botPlayerStatePda || await this.findBotPlayerStatePda();
+      if (!botPda) {
+        console.log(`[ERROR] Could not find bot's player state PDA - cannot claim`);
+        return;
+      }
+
+      console.log(`[ACTION] Submitting bot Claim for game ${targetGameId} using PDA: ${botPda.toBase58()}`);
+
+      const gameIdBytes = Buffer.alloc(2);
+      gameIdBytes.writeUInt16LE(targetGameId, 0);
+      const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
+
+      const claimInstruction = new TransactionInstruction({
+        keys: [
+          { pubkey: botPda, isSigner: false, isWritable: true },
+          { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
+          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        ],
+        programId: DCF_PROGRAM_ID,
+        data: claimData,
+      });
+
+      const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
+      const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
+
+      const transaction = new Transaction();
+      transaction.add(computeUnitLimit);
+      transaction.add(computeUnitPrice);
+      transaction.add(claimInstruction);
+
+      console.log(`[EXEC] Sending Claim TX for game ${targetGameId}...`);
+
+      const signature = await sendAndConfirmTransaction(
+        this.connection,
+        transaction,
+        [this.wallet],
+        { commitment: 'confirmed', skipPreflight: true }
+      );
+
+      console.log(`[SUCCESS] Claim submitted! TX: ${signature}`);
+
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      const claimLogs = await this.connection.getTransaction(signature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+      let claimedAmount: number | null = null;
+      if (claimLogs?.meta?.logMessages) {
+        for (const log of claimLogs.meta.logMessages) {
+          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          if (match) {
+            claimedAmount = parseInt(match[1]) / 1e9;
+            console.log(`[INFO] Claimed ${claimedAmount} SOL from game ${targetGameId}`);
+          }
+        }
+      }
+
+      await storage.createTrade({
+        originalTxSignature: distroSignature,
+        copiedTxSignature: signature,
+        status: 'success',
+        amount: claimedAmount ? claimedAmount.toString() : '0',
+        cashoutMultiplier: null,
+        profit: claimedAmount ? claimedAmount.toString() : null,
+        errorMessage: null,
+      });
+
+    } catch (e: any) {
+      console.error(`[ERROR] Claim from DistroRewards failed:`, e.message);
+      await storage.createTrade({
+        originalTxSignature: distroSignature,
+        copiedTxSignature: null,
+        status: 'failed',
+        amount: '0',
+        cashoutMultiplier: null,
+        profit: null,
+        errorMessage: `Claim failed: ${e.message}`,
+      });
     }
   }
 
