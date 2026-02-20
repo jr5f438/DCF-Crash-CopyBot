@@ -50,29 +50,29 @@ export class SolanaListener {
           return;
         }
         
-        const isDCF = logs.logs.some(log => log.includes(this.programId.toBase58()));
-        if (!isDCF) {
-          console.log(`[DEBUG] Not a DCF transaction. Logs: ${logs.logs.slice(0, 3).join(", ")}...`);
-          return;
-        }
-
-        console.log(`[SYSTEM] DCF activity detected: ${logs.signature}`);
-
-        const isBet = logs.logs.some(log => 
-          log.includes("Instruction: PlaceBet") || 
-          log.includes("Bet") || 
-          log.toLowerCase().includes("bet") || 
-          log.includes("Instruction: Initialize") ||
-          log.includes("Instruction: Place")
-        );
+        console.log(`[SYSTEM] Activity detected: ${logs.signature}`);
         
-        const isCashout = logs.logs.some(log => 
-          log.includes("Instruction: Cashout") || 
-          log.includes("Claim") || 
-          log.toLowerCase().includes("cashout") || 
-          log.includes("Instruction: Settle") ||
-          log.includes("Instruction: Claim")
-        );
+        const logString = logs.logs.join("\n");
+        // Extremely aggressive: If it's the target wallet, we treat EVERY transaction as a potential trade
+        // since we know they are playing DCF Crash.
+        const isDCF = true; 
+
+        // LOG ALL RAW DATA FOR DEBUGGING
+        console.log(`[RAW LOGS] ${logString}`);
+
+        // Simplified detection: Look for ANY instruction or program log that isn't a simple transfer
+        // We also check for the DCF program ID explicitly in case it's in the logs but not the main instruction
+        const isBet = logString.includes("Instruction:") || 
+                      logString.includes("Program log:") ||
+                      logString.toLowerCase().includes("bet") || 
+                      logString.toLowerCase().includes("place") ||
+                      logString.toLowerCase().includes("init") ||
+                      logString.includes("D6X9pm65p7NuWrgrYQUNU1M4qvAA7ASz4GWymGuPYrtw");
+        
+        const isCashout = logString.toLowerCase().includes("cashout") || 
+                          logString.toLowerCase().includes("claim") || 
+                          logString.toLowerCase().includes("settle") ||
+                          logString.toLowerCase().includes("exit");
 
         if (isBet && this.wallet) {
           console.log("[ACTION] Bet detected! Copying...");
@@ -95,7 +95,7 @@ export class SolanaListener {
         }
 
         if (isCashout && this.wallet) {
-          console.log("[ACTION] Cashout detected! Attempting exit...");
+          console.log("[ACTION] Cashout detected! Checking for open trades...");
           // In a live bot, we would execute the cashout instruction here
         }
       },
