@@ -6,17 +6,32 @@ export class SolanaListener {
   private programId: PublicKey;
   private subscriptionId: number | null = null;
 
-  constructor(rpcUrl: string) {
-    this.connection = new Connection(rpcUrl, "confirmed");
+  constructor() {
     this.programId = new PublicKey("D6X9pm65p7NuWrgrYQUNU1M4qvAA7ASz4GWymGuPYrtw");
   }
 
   async start() {
+    this.stop();
     const settings = await storage.getSettings();
     if (!settings || !settings.isActive) return;
 
+    let fullRpcUrl = settings.rpcUrl;
+    if (settings.rpcApiKey) {
+      // Common pattern for Helius/QuickNode: append api-key or use as part of URL
+      if (!fullRpcUrl.includes("api-key=") && fullRpcUrl.includes("helius")) {
+        fullRpcUrl += `?api-key=${settings.rpcApiKey}`;
+      } else if (fullRpcUrl.includes("quiknode")) {
+        // QuickNode usually puts it in the path, but we'll assume the user provides the full URL or we append
+        if (!fullRpcUrl.endsWith("/") && !settings.rpcApiKey.startsWith("/")) {
+          fullRpcUrl += "/";
+        }
+        fullRpcUrl += settings.rpcApiKey;
+      }
+    }
+
+    this.connection = new Connection(fullRpcUrl, "confirmed");
     const targetWallet = new PublicKey(settings.targetWallet);
-    console.log(`Starting listener for wallet: ${settings.targetWallet}`);
+    console.log(`Starting listener for wallet: ${settings.targetWallet} on ${fullRpcUrl}`);
 
     this.subscriptionId = this.connection.onLogs(
       targetWallet,
@@ -63,4 +78,4 @@ export class SolanaListener {
   }
 }
 
-export const solanaListener = new SolanaListener("https://api.mainnet-beta.solana.com");
+export const solanaListener = new SolanaListener();

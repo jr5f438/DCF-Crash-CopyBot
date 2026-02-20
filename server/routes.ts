@@ -35,6 +35,10 @@ export async function registerRoutes(
     try {
       const input = api.settings.update.input.parse(req.body);
       const updated = await storage.updateSettings(input);
+      
+      // Restart listener with new settings
+      solanaListener.start().catch(console.error);
+      
       res.status(200).json(updated);
     } catch (err) {
       if (err instanceof z.ZodError) {
