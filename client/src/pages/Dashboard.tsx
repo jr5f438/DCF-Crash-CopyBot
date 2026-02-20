@@ -30,19 +30,19 @@ export default function Dashboard() {
   const { stats } = useTradeStats();
   const { toast } = useToast();
 
-  // Local state for form
   const [targetWallet, setTargetWallet] = useState("");
   const [rpcApiKey, setRpcApiKey] = useState("");
   const [multiplier, setMultiplier] = useState("1.0");
   const [maxBet, setMaxBet] = useState("1.0");
+  const [autoCashoutDelay, setAutoCashoutDelay] = useState("5");
 
-  // Sync local state with fetched settings
   useEffect(() => {
     if (settings) {
       setTargetWallet(settings.targetWallet || "");
       setRpcApiKey(settings.rpcApiKey || "");
       setMultiplier(settings.multiplier || "1.0");
       setMaxBet(settings.maxBet || "1.0");
+      setAutoCashoutDelay(String(settings.autoCashoutDelay ?? 5));
     }
   }, [settings]);
 
@@ -51,7 +51,8 @@ export default function Dashboard() {
       targetWallet,
       rpcApiKey,
       multiplier,
-      maxBet
+      maxBet,
+      autoCashoutDelay: parseInt(autoCashoutDelay) || 5,
     });
   };
 
@@ -208,6 +209,7 @@ export default function Dashboard() {
                       value={multiplier}
                       onChange={(e) => setMultiplier(e.target.value)}
                       className="cyber-input font-mono"
+                      data-testid="input-multiplier"
                     />
                     <span className="absolute right-3 top-2.5 text-xs text-muted-foreground">x</span>
                   </div>
@@ -223,10 +225,32 @@ export default function Dashboard() {
                       value={maxBet}
                       onChange={(e) => setMaxBet(e.target.value)}
                       className="cyber-input font-mono"
+                      data-testid="input-max-bet"
                     />
                     <span className="absolute right-3 top-2.5 text-xs text-muted-foreground">SOL</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="cashoutDelay" className="text-xs font-mono uppercase text-muted-foreground">Auto-Cashout Delay (seconds)</Label>
+                <div className="relative">
+                  <Input 
+                    id="cashoutDelay" 
+                    type="number"
+                    min="1"
+                    max="60"
+                    step="1"
+                    value={autoCashoutDelay}
+                    onChange={(e) => setAutoCashoutDelay(e.target.value)}
+                    className="cyber-input font-mono"
+                    data-testid="input-cashout-delay"
+                  />
+                  <span className="absolute right-3 top-2.5 text-xs text-muted-foreground">sec</span>
+                </div>
+                <p className="text-[10px] text-muted-foreground/70 font-mono">
+                  Bot claims winnings this many seconds after betting. Lower = safer, higher = more profit potential.
+                </p>
               </div>
 
               <div className="pt-4 border-t border-primary/10">

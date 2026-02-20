@@ -26,6 +26,7 @@ export async function registerRoutes(
         isActive: false,
         multiplier: "1.0",
         maxBet: "1.0",
+        autoCashoutDelay: 5,
       });
     }
     res.json(config);

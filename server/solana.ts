@@ -10,6 +10,7 @@ const DCF_PROGRAM_ID = new PublicKey("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx
 const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey("ComputeBudget111111111111111111111111111111");
 const CLAIM_DISCRIMINATOR = Buffer.from('3ec6d6c1d59f6cd2', 'hex');
 const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
+const JOIN_DISCRIMINATOR = Buffer.from('ce37026a71dc11a3', 'hex');
 
 export class SolanaListener {
   private connection: Connection | null = null;
@@ -91,12 +92,7 @@ export class SolanaListener {
 
         if (isDistroRewards && this.wallet) {
           console.log(`[DETECT] DistroRewards (dealer settlement) detected`);
-          this.isProcessing = true;
-          try {
-            await this.handleDistroRewards(logs.signature, settings);
-          } finally {
-            this.isProcessing = false;
-          }
+          this.extractBotPdaFromDistro(logs.signature).catch(() => {});
         }
 
         if (isClaim && this.wallet && !isDistroRewards) {
@@ -751,6 +747,117 @@ export class SolanaListener {
       errorMessage: null,
     });
     console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
+
+    const autoCashoutDelay = settings.autoCashoutDelay ?? 5;
+    if (autoCashoutDelay > 0) {
+      const gameId = this.extractGameIdFromJoinData(instructionData);
+      if (gameId !== null) {
+        console.log(`[AUTO-CASHOUT] Will claim game ${gameId} in ${autoCashoutDelay}s...`);
+        setTimeout(() => {
+          this.autoCashout(gameId, betAmount, targetSignature).catch(e => {
+            console.error(`[ERROR] Auto-cashout failed:`, e.message);
+          });
+        }, autoCashoutDelay * 1000);
+      } else {
+        console.log(`[WARN] Could not extract game_id from Join instruction - no auto-cashout`);
+      }
+    }
+  }
+
+  private extractGameIdFromJoinData(data: Buffer): number | null {
+    if (data.length < 10) return null;
+    if (!data.subarray(0, 8).equals(JOIN_DISCRIMINATOR)) {
+      console.log(`[WARN] Join instruction discriminator mismatch: ${data.subarray(0, 8).toString('hex')} (expected ${JOIN_DISCRIMINATOR.toString('hex')})`);
+      return null;
+    }
+    const gameId = data.readUInt16LE(8);
+    console.log(`[DEBUG] Extracted game_id=${gameId} from Join instruction (${data.length} bytes)`);
+    return gameId;
+  }
+
+  private async autoCashout(gameId: number, betAmount: number, originalBetSignature: string) {
+    if (!this.connection || !this.wallet) return;
+
+    const botPda = this.botPlayerStatePda || await this.findBotPlayerStatePda();
+    if (!botPda) {
+      console.log(`[AUTO-CASHOUT] No bot PDA found - cannot cashout`);
+      return;
+    }
+
+    console.log(`[AUTO-CASHOUT] Sending Claim for game ${gameId} using PDA: ${botPda.toBase58()}`);
+
+    const gameIdBytes = Buffer.alloc(2);
+    gameIdBytes.writeUInt16LE(gameId, 0);
+    const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
+
+    const claimInstruction = new TransactionInstruction({
+      keys: [
+        { pubkey: botPda, isSigner: false, isWritable: true },
+        { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      ],
+      programId: DCF_PROGRAM_ID,
+      data: claimData,
+    });
+
+    const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
+    const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
+
+    const transaction = new Transaction();
+    transaction.add(computeUnitLimit);
+    transaction.add(computeUnitPrice);
+    transaction.add(claimInstruction);
+
+    try {
+      const signature = await sendAndConfirmTransaction(
+        this.connection,
+        transaction,
+        [this.wallet],
+        { commitment: 'confirmed', skipPreflight: true }
+      );
+
+      console.log(`[AUTO-CASHOUT] Claim TX confirmed: ${signature}`);
+
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      const claimTx = await this.connection.getTransaction(signature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+
+      let claimedAmount = 0;
+      if (claimTx?.meta?.logMessages) {
+        for (const log of claimTx.meta.logMessages) {
+          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          if (match) {
+            claimedAmount = parseInt(match[1]) / 1e9;
+          }
+        }
+      }
+
+      const profit = claimedAmount - betAmount;
+      console.log(`[AUTO-CASHOUT] Claimed ${claimedAmount} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
+
+      await storage.createTrade({
+        originalTxSignature: `cashout:${originalBetSignature}`,
+        copiedTxSignature: signature,
+        status: 'success',
+        amount: claimedAmount.toString(),
+        cashoutMultiplier: betAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
+        profit: profit.toFixed(6),
+        errorMessage: null,
+      });
+    } catch (e: any) {
+      console.error(`[AUTO-CASHOUT] Claim failed:`, e.message);
+      await storage.createTrade({
+        originalTxSignature: `cashout:${originalBetSignature}`,
+        copiedTxSignature: null,
+        status: 'failed',
+        amount: '0',
+        cashoutMultiplier: null,
+        profit: null,
+        errorMessage: `Auto-cashout failed: ${e.message?.slice(0, 300)}`,
+      });
+    }
   }
 
   private resolveAllAccountKeys(message: any, meta: any): PublicKey[] {

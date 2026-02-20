@@ -37,8 +37,8 @@ Preferred communication style: Simple, everyday language.
 - **Bot wallet**: Loaded from `SOLANA_PRIVATE_KEY` environment variable (base58-encoded secret key)
 - **Copy mechanism**: 
   - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet
-  - **Cashout (Claim)**: In DCF Crash, cashouts are dealer-settled via DistroRewards batch TXs (not player-initiated). Bot's `handleDistroRewards` method parses DistroRewards instructions, finds target by matching accounts[3], extracts game_id from instruction data bytes[8..10], then submits bot's own Claim instruction
-  - **DistroRewards structure**: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
+  - **Auto-Cashout**: After copying a bet, extracts game_id from Join instruction data bytes[8..10], then sends a Claim instruction after a configurable delay (default 5 seconds). This is necessary because DCF Crash cashouts are off-chain (player signals game server via WebSocket), not on-chain transactions the bot can copy.
+  - **DistroRewards**: Dealer-settled batch TXs that distribute rewards after a round ends. Bot uses these to discover its player state PDA. Structure: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from successful TXs, cached in memory)
 - **RPC support**: Configurable RPC URL with API key support for Helius and QuikNode providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
@@ -47,7 +47,7 @@ Preferred communication style: Simple, everyday language.
 - **Database**: PostgreSQL via `DATABASE_URL` environment variable
 - **ORM**: Drizzle ORM with `drizzle-zod` for schema-to-validation integration
 - **Schema** (in `shared/schema.ts`):
-  - `settings` table: id, target_wallet, rpc_url, rpc_api_key, is_active, multiplier, max_bet
+  - `settings` table: id, target_wallet, rpc_url, rpc_api_key, is_active, multiplier, max_bet, auto_cashout_delay
   - `trades` table: id, original_tx_signature, copied_tx_signature, status (success/failed/pending), amount, cashout_multiplier, profit, error_message, created_at
 - **Migrations**: Managed via `drizzle-kit push` (schema push approach, not migration files)
 - **Storage layer**: `DatabaseStorage` class in `server/storage.ts` implements `IStorage` interface

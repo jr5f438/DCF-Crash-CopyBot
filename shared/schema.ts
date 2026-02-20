@@ -1,4 +1,4 @@
-import { pgTable, text, serial, boolean, timestamp, numeric } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, boolean, timestamp, numeric, integer } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -10,6 +10,7 @@ export const settings = pgTable("settings", {
   isActive: boolean("is_active").default(false),
   multiplier: numeric("multiplier").notNull().default("1.0"),
   maxBet: numeric("max_bet").notNull().default("1.0"),
+  autoCashoutDelay: integer("auto_cashout_delay").notNull().default(5),
 });
 
 export const trades = pgTable("trades", {
