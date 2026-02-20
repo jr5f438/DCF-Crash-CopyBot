@@ -36,7 +36,12 @@ export function useSettings() {
 
   const toggleActiveMutation = useMutation({
     mutationFn: async (isActive: boolean) => {
-      const res = await apiRequest("POST", "/api/settings", { isActive });
+      // Ensure we send the required fields even for a toggle
+      const currentSettings = query.data;
+      const res = await apiRequest("POST", "/api/settings", { 
+        ...currentSettings,
+        isActive 
+      });
       return res.json();
     },
     onSuccess: (_, isActive) => {
