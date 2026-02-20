@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { Trade } from "@shared/schema";
 
 export interface TradeStats {
@@ -11,13 +12,25 @@ export interface TradeStats {
 export function useTrades() {
   const query = useQuery<Trade[]>({
     queryKey: ["/api/trades"],
-    refetchInterval: 5000, // Poll every 5s
+    refetchInterval: 5000,
+  });
+
+  const clearMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("DELETE", "/api/trades");
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/trades/stats"] });
+    },
   });
 
   return {
     trades: query.data || [],
     isLoading: query.isLoading,
     error: query.error,
+    clearTrades: clearMutation.mutate,
+    isClearing: clearMutation.isPending,
   };
 }
 

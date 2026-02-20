@@ -26,7 +26,7 @@ import { useToast } from "@/hooks/use-toast";
 
 export default function Dashboard() {
   const { settings, updateSettings, toggleActive, isUpdating, isToggling } = useSettings();
-  const { trades, isLoading: tradesLoading } = useTrades();
+  const { trades, isLoading: tradesLoading, clearTrades, isClearing } = useTrades();
   const { stats } = useTradeStats();
   const { toast } = useToast();
 
@@ -251,9 +251,21 @@ export default function Dashboard() {
                 <Activity className="w-5 h-5" />
                 <h2 className="text-lg font-bold uppercase tracking-wider">Live Transaction Feed</h2>
               </div>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
-                <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                LIVE UPDATES
+              <div className="flex items-center gap-3">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => clearTrades()}
+                  disabled={isClearing || trades.length === 0}
+                  className="text-xs text-muted-foreground hover:text-destructive font-mono"
+                  data-testid="button-clear-trades"
+                >
+                  CLEAR
+                </Button>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
+                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                  LIVE
+                </div>
               </div>
             </div>
 
@@ -315,13 +327,16 @@ export default function Dashboard() {
                           <td className="py-3 px-4">
                             <div className="flex items-center justify-center gap-2">
                               {trade.originalTxSignature && (
-                                <button 
-                                  onClick={() => copyToClipboard(trade.originalTxSignature)}
-                                  className="p-1 hover:text-primary transition-colors text-muted-foreground"
-                                  title="Original TX"
+                                <a
+                                  href={`https://solscan.io/tx/${trade.originalTxSignature}`}
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  className="p-1 hover:text-blue-400 transition-colors text-muted-foreground"
+                                  title="View original TX"
+                                  data-testid={`link-original-tx-${trade.id}`}
                                 >
                                   <Copy className="w-3 h-3" />
-                                </button>
+                                </a>
                               )}
                               {trade.copiedTxSignature && (
                                 <a 
@@ -329,10 +344,20 @@ export default function Dashboard() {
                                   target="_blank" 
                                   rel="noopener noreferrer"
                                   className="p-1 hover:text-primary transition-colors text-muted-foreground"
-                                  title="View on Solscan"
+                                  title="View copied TX on Solscan"
+                                  data-testid={`link-copied-tx-${trade.id}`}
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                 </a>
+                              )}
+                              {trade.errorMessage && (
+                                <span 
+                                  className="text-destructive text-[10px] max-w-[120px] truncate" 
+                                  title={trade.errorMessage}
+                                  data-testid={`text-error-${trade.id}`}
+                                >
+                                  {trade.errorMessage}
+                                </span>
                               )}
                             </div>
                           </td>

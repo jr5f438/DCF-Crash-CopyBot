@@ -7,6 +7,7 @@ export interface IStorage {
   updateSettings(update: InsertSettings): Promise<Settings>;
   getTrades(): Promise<Trade[]>;
   createTrade(trade: InsertTrade): Promise<Trade>;
+  clearTrades(): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -33,6 +34,10 @@ export class DatabaseStorage implements IStorage {
   async createTrade(trade: InsertTrade): Promise<Trade> {
     const [created] = await db.insert(trades).values(trade).returning();
     return created;
+  }
+
+  async clearTrades(): Promise<void> {
+    await db.delete(trades);
   }
 }
 

@@ -59,7 +59,7 @@ export async function registerRoutes(
 
   app.get(api.trades.stats.path, async (req, res) => {
     const allTrades = await storage.getTrades();
-    const successfulTrades = allTrades.filter(t => t.status === 'success').length;
+    const successfulTrades = allTrades.filter(t => t.status === 'success' || t.status === 'completed').length;
     const totalProfit = allTrades.reduce((sum, t) => sum + (Number(t.profit) || 0), 0);
     
     res.json({
@@ -69,14 +69,10 @@ export async function registerRoutes(
     });
   });
 
-  // Seed DB async (for local dev visual)
-  async function seed() {
-    const existing = await storage.getTrades();
-    if (existing.length === 0) {
-      // Data cleared by user request. No initial seeds.
-    }
-  }
-  seed().catch(console.error);
+  app.delete("/api/trades", async (req, res) => {
+    await storage.clearTrades();
+    res.json({ message: "Trade history cleared" });
+  });
 
   return httpServer;
 }
