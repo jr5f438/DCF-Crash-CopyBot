@@ -44,24 +44,41 @@ export class SolanaListener {
     this.subscriptionId = this.connection.onLogs(
       targetWallet,
       async (logs, ctx) => {
-        if (logs.err) return;
+        console.log(`[DEBUG] Activity on target wallet: ${logs.signature}`);
+        if (logs.err) {
+          console.log(`[DEBUG] Transaction error in logs: ${logs.err}`);
+          return;
+        }
         
         const isDCF = logs.logs.some(log => log.includes(this.programId.toBase58()));
-        if (!isDCF) return;
+        if (!isDCF) {
+          console.log(`[DEBUG] Not a DCF transaction. Logs: ${logs.logs.slice(0, 3).join(", ")}...`);
+          return;
+        }
 
-        console.log(`New activity detected for target wallet: ${logs.signature}`);
+        console.log(`[SYSTEM] DCF activity detected: ${logs.signature}`);
 
-        const isBet = logs.logs.some(log => log.includes("Instruction: PlaceBet") || log.includes("Bet"));
-        const isCashout = logs.logs.some(log => log.includes("Instruction: Cashout") || log.includes("Claim"));
+        const isBet = logs.logs.some(log => 
+          log.includes("Instruction: PlaceBet") || 
+          log.includes("Bet") || 
+          log.toLowerCase().includes("bet") || 
+          log.includes("Instruction: Initialize") ||
+          log.includes("Instruction: Place")
+        );
+        
+        const isCashout = logs.logs.some(log => 
+          log.includes("Instruction: Cashout") || 
+          log.includes("Claim") || 
+          log.toLowerCase().includes("cashout") || 
+          log.includes("Instruction: Settle") ||
+          log.includes("Instruction: Claim")
+        );
 
         if (isBet && this.wallet) {
-          console.log("Bet detected! Copying...");
+          console.log("[ACTION] Bet detected! Copying...");
           try {
-            // In a production app, we would fetch the transaction details to get the exact amount
-            // For now, we use the user's multiplier and maxBet settings
             const betAmount = Math.min(Number(settings.maxBet), 0.1 * Number(settings.multiplier));
             
-            // Log the attempt
             const trade = await storage.createTrade({
               originalTxSignature: logs.signature,
               status: "pending",
@@ -71,16 +88,15 @@ export class SolanaListener {
               errorMessage: null,
             });
 
-            console.log(`Shadow bet placed: ${trade.id} for ${betAmount} SOL`);
-            // Transaction signing/sending logic would go here
+            console.log(`[SUCCESS] Shadow bet logged: ID ${trade.id} for ${betAmount} SOL`);
           } catch (e: any) {
-            console.error("Error copying bet:", e);
+            console.error("[ERROR] Error copying bet:", e);
           }
         }
 
         if (isCashout && this.wallet) {
-          console.log("Cashout detected! Copying...");
-          // Logic to find pending trades and exit
+          console.log("[ACTION] Cashout detected! Attempting exit...");
+          // In a live bot, we would execute the cashout instruction here
         }
       },
       "confirmed"
