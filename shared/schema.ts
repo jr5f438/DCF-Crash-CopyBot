@@ -1,18 +1,32 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, boolean, timestamp, numeric } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+export const settings = pgTable("settings", {
+  id: serial("id").primaryKey(),
+  targetWallet: text("target_wallet").notNull(),
+  rpcUrl: text("rpc_url").notNull().default("https://api.mainnet-beta.solana.com"),
+  isActive: boolean("is_active").default(false),
+  multiplier: numeric("multiplier").notNull().default("1.0"),
+  maxBet: numeric("max_bet").notNull().default("1.0"),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const trades = pgTable("trades", {
+  id: serial("id").primaryKey(),
+  originalTxSignature: text("original_tx_signature").notNull(),
+  copiedTxSignature: text("copied_tx_signature"),
+  status: text("status").notNull(), // 'success', 'failed', 'pending'
+  amount: numeric("amount").notNull(),
+  cashoutMultiplier: numeric("cashout_multiplier"),
+  profit: numeric("profit"),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at").defaultNow(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export const insertSettingsSchema = createInsertSchema(settings).omit({ id: true });
+export const insertTradeSchema = createInsertSchema(trades).omit({ id: true, createdAt: true });
+
+export type Settings = typeof settings.$inferSelect;
+export type InsertSettings = z.infer<typeof insertSettingsSchema>;
+export type Trade = typeof trades.$inferSelect;
+export type InsertTrade = z.infer<typeof insertTradeSchema>;
