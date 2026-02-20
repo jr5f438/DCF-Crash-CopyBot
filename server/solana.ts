@@ -245,14 +245,13 @@ export class SolanaListener {
       const isTargetWallet = originalKey.equals(targetWalletPubkey);
       const pubkey = isTargetWallet ? this.wallet!.publicKey : originalKey;
 
-      let isSigner: boolean;
       let isWritable: boolean;
 
       if (accIdx < numStaticKeys) {
-        isSigner = accIdx < header.numRequiredSignatures;
+        const wasOrigSigner = accIdx < header.numRequiredSignatures;
         const writableSignedEnd = header.numRequiredSignatures - header.numReadonlySignedAccounts;
         const writableUnsignedEnd = numStaticKeys - header.numReadonlyUnsignedAccounts;
-        if (isSigner) {
+        if (wasOrigSigner) {
           isWritable = accIdx < writableSignedEnd;
         } else {
           isWritable = accIdx < writableUnsignedEnd;
@@ -260,12 +259,13 @@ export class SolanaListener {
       } else {
         const loadedWritableCount = (meta?.loadedAddresses?.writable || []).length;
         const offsetInLoaded = accIdx - numStaticKeys;
-        isSigner = false;
         isWritable = offsetInLoaded < loadedWritableCount;
       }
 
-      if (isTargetWallet) {
-        isSigner = true;
+      const isBotWallet = pubkey.equals(this.wallet!.publicKey);
+      const isSigner = isBotWallet;
+
+      if (isBotWallet) {
         isWritable = true;
       }
 
@@ -280,6 +280,9 @@ export class SolanaListener {
     if (!keys.some(k => k.pubkey.equals(this.wallet!.publicKey) && k.isSigner)) {
       keys[0] = { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true };
     }
+
+    const signerCount = keys.filter(k => k.isSigner).length;
+    console.log(`[DEBUG] Account metas: ${keys.length} keys, ${signerCount} signer(s)`);
 
     const betAmount = Number(settings.maxBet) || 0.01;
 
