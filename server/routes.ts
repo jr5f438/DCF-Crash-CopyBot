@@ -62,10 +62,12 @@ export async function registerRoutes(
     const successfulTrades = allTrades.filter(t => t.status === 'success' || t.status === 'completed').length;
     const totalProfit = allTrades.reduce((sum, t) => sum + (Number(t.profit) || 0), 0);
     
+    const winRate = allTrades.length > 0 ? (successfulTrades / allTrades.length) * 100 : 0;
     res.json({
       totalTrades: allTrades.length,
       successfulTrades,
       totalProfit: totalProfit.toFixed(2),
+      winRate,
     });
   });
 
