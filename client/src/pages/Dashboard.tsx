@@ -32,6 +32,7 @@ export default function Dashboard() {
 
   // Local state for form
   const [targetWallet, setTargetWallet] = useState("");
+  const [rpcApiKey, setRpcApiKey] = useState("");
   const [multiplier, setMultiplier] = useState("1.0");
   const [maxBet, setMaxBet] = useState("1.0");
 
@@ -39,6 +40,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (settings) {
       setTargetWallet(settings.targetWallet || "");
+      setRpcApiKey(settings.rpcApiKey || "");
       setMultiplier(settings.multiplier || "1.0");
       setMaxBet(settings.maxBet || "1.0");
     }
@@ -47,6 +49,7 @@ export default function Dashboard() {
   const handleSaveSettings = () => {
     updateSettings({
       targetWallet,
+      rpcApiKey,
       multiplier,
       maxBet
     });
@@ -176,6 +179,21 @@ export default function Dashboard() {
                     placeholder="Enter SOL address..."
                   />
                   <Wallet className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="rpcKey" className="text-xs font-mono uppercase text-muted-foreground">RPC API Key (Optional)</Label>
+                <div className="relative">
+                  <Input 
+                    id="rpcKey" 
+                    type="password"
+                    value={rpcApiKey}
+                    onChange={(e) => setRpcApiKey(e.target.value)}
+                    className="cyber-input font-mono text-xs pr-10"
+                    placeholder="Enter Helius/QuickNode API key..."
+                  />
+                  <Zap className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
                 </div>
               </div>
 

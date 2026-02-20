@@ -22,6 +22,7 @@ export async function registerRoutes(
         id: 1,
         targetWallet: "8W76fpt2SVGqyCSmrEuBimz3BX4ozViNXViLxEbMNyg1",
         rpcUrl: "https://api.mainnet-beta.solana.com",
+        rpcApiKey: null,
         isActive: false,
         multiplier: "1.0",
         maxBet: "1.0",

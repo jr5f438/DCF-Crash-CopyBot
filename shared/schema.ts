@@ -6,6 +6,7 @@ export const settings = pgTable("settings", {
   id: serial("id").primaryKey(),
   targetWallet: text("target_wallet").notNull(),
   rpcUrl: text("rpc_url").notNull().default("https://api.mainnet-beta.solana.com"),
+  rpcApiKey: text("rpc_api_key"),
   isActive: boolean("is_active").default(false),
   multiplier: numeric("multiplier").notNull().default("1.0"),
   maxBet: numeric("max_bet").notNull().default("1.0"),
