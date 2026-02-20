@@ -80,7 +80,12 @@ export class SolanaListener {
         }
 
         if (isCashout && this.wallet) {
-          console.log(`[DETECT] Cashout/reward detected: ${logs.signature.slice(0, 20)}...`);
+          this.isProcessing = true;
+          try {
+            await this.replicateCashout(logs.signature, settings);
+          } finally {
+            this.isProcessing = false;
+          }
         }
       },
       "confirmed"
@@ -135,7 +140,40 @@ export class SolanaListener {
     }
   }
 
-  private async processAndSend(tx: any, targetSignature: string, settings: any) {
+  private async replicateCashout(targetSignature: string, settings: any) {
+    if (!this.connection || !this.wallet) return;
+
+    console.log(`[ACTION] Replicating cashout from TX: ${targetSignature.slice(0, 20)}...`);
+
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+
+      let tx = await this.connection.getTransaction(targetSignature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+
+      if (!tx || !tx.meta) {
+        console.log(`[WARN] Cashout TX not available yet, retrying in 3s...`);
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        tx = await this.connection!.getTransaction(targetSignature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed'
+        });
+      }
+
+      if (!tx || !tx.meta) {
+        console.log(`[ERROR] Could not fetch cashout transaction`);
+        return;
+      }
+
+      await this.processAndSend(tx, targetSignature, settings, "cashout");
+    } catch (e: any) {
+      console.error(`[ERROR] Cashout replication failed:`, e.message);
+    }
+  }
+
+  private async processAndSend(tx: any, targetSignature: string, settings: any, txType: "bet" | "cashout" = "bet") {
     if (!this.connection || !this.wallet) return;
 
     const message = tx.transaction.message;
@@ -279,7 +317,7 @@ export class SolanaListener {
     let signature: string;
 
     if (isVersioned && hasALTs && message.addressTableLookups?.length > 0) {
-      console.log(`[EXEC] Sending as v0 VersionedTransaction with ALTs...`);
+      console.log(`[EXEC] Sending ${txType} as v0 VersionedTransaction with ALTs...`);
 
       const lookupTableAccounts: AddressLookupTableAccount[] = [];
       for (const lookup of message.addressTableLookups) {
@@ -313,7 +351,7 @@ export class SolanaListener {
         lastValidBlockHeight: latestBlockhash.lastValidBlockHeight,
       }, 'confirmed');
     } else {
-      console.log(`[EXEC] Sending as legacy Transaction (${keys.length} accounts, ${instructionData.length}B data)...`);
+      console.log(`[EXEC] Sending ${txType} as legacy Transaction (${keys.length} accounts, ${instructionData.length}B data)...`);
 
       const transaction = new Transaction();
       allInstructions.forEach(ix => transaction.add(ix));
@@ -325,17 +363,20 @@ export class SolanaListener {
       );
     }
 
-    await storage.createTrade({
-      originalTxSignature: targetSignature,
-      copiedTxSignature: signature,
-      status: "success",
-      amount: betAmount.toString(),
-      cashoutMultiplier: null,
-      profit: null,
-      errorMessage: null,
-    });
-
-    console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
+    if (txType === "bet") {
+      await storage.createTrade({
+        originalTxSignature: targetSignature,
+        copiedTxSignature: signature,
+        status: "success",
+        amount: betAmount.toString(),
+        cashoutMultiplier: null,
+        profit: null,
+        errorMessage: null,
+      });
+      console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
+    } else {
+      console.log(`[SUCCESS] DCF cashout replicated! TX: ${signature}`);
+    }
   }
 
   private resolveAllAccountKeys(message: any, meta: any): PublicKey[] {
