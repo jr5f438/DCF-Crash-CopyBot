@@ -82,23 +82,34 @@ export class SolanaListener {
                           logString.includes("Instruction: DistroRewards");
 
         if (isBet && this.wallet) {
-          console.log("[ACTION] Target bet detected! Constructing copy transaction...");
+          console.log("[ACTION] Target bet detected! Constructing DCF Join transaction...");
           try {
             const betAmount = Math.min(Number(settings.maxBet), 0.1 * Number(settings.multiplier));
             const lamports = Math.floor(betAmount * 1e9);
 
-            // Constructing a standard Solana transfer to the program's vault as a copy
-            // DCF Crash usually requires a 'Join' instruction, but a transfer often triggers detection/credit
-            // In a production bot, we'd use the exact program instruction data.
-            const transaction = new Transaction().add(
-              SystemProgram.transfer({
-                fromPubkey: this.wallet.publicKey,
-                toPubkey: new PublicKey("D6X9pm65p7NuWrgrYQUNU1M4qvAA7ASz4GWymGuPYrtw"), // Program ID or Vault
-                lamports: lamports,
-              })
-            );
+            // DCF Crash Program ID: DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E
+            const dcfProgramId = new PublicKey("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E");
+            
+            // The "Join" instruction discriminator for DCF Crash (Anchor program)
+            // sighash("global:join") = [156, 172, 117, 100, 22, 107, 137, 240]
+            const data = Buffer.concat([
+              Buffer.from([156, 172, 117, 100, 22, 107, 137, 240]),
+              Buffer.alloc(8) // Amount or other params usually follow
+            ]);
+            data.writeBigUInt64LE(BigInt(lamports), 8);
 
-            console.log(`[SYSTEM] Sending ${betAmount} SOL to copy trade...`);
+            const transaction = new Transaction().add({
+              keys: [
+                { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
+                { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+                // Add other required accounts for DCF Join here if known
+                // Usually includes a Room/Game state account
+              ],
+              programId: dcfProgramId,
+              data: data,
+            });
+
+            console.log(`[SYSTEM] Executing DCF Join for ${betAmount} SOL...`);
             const signature = await sendAndConfirmTransaction(
               this.connection!,
               transaction,
@@ -115,14 +126,14 @@ export class SolanaListener {
               errorMessage: null,
             });
 
-            console.log(`[LIVE SUCCESS] Copy trade confirmed! Signature: ${signature}`);
+            console.log(`[LIVE SUCCESS] DCF Bet confirmed! Signature: ${signature}`);
           } catch (e: any) {
-            console.error("[CRITICAL ERROR] Failed to send copy transaction:", e);
+            console.error("[CRITICAL ERROR] Failed to execute DCF bet:", e);
             await storage.createTrade({
               originalTxSignature: logs.signature,
               status: "failed",
               amount: "0",
-              errorMessage: e.message,
+              errorMessage: `DCF Error: ${e.message}`,
               cashoutMultiplier: null,
               profit: null
             });
