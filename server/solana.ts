@@ -314,10 +314,26 @@ export class SolanaListener {
       let claimedAmount: number | null = null;
       if (claimLogs?.meta?.logMessages) {
         for (const log of claimLogs.meta.logMessages) {
-          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          const match = log.match(/(\d+)\s*[Ll]amports/);
           if (match) {
-            claimedAmount = parseInt(match[1]) / 1e9;
-            console.log(`[INFO] Claimed ${claimedAmount} SOL`);
+            const parsedAmount = parseInt(match[1]) / 1e9;
+            if (parsedAmount > 0) {
+              claimedAmount = parsedAmount;
+              console.log(`[INFO] Parsed claimed ${claimedAmount} SOL from logs`);
+            }
+          }
+        }
+      }
+
+      if (!claimedAmount && claimLogs?.meta) {
+        const preBalances = claimLogs.meta.preBalances;
+        const postBalances = claimLogs.meta.postBalances;
+        const txFee = claimLogs.meta.fee || 0;
+        if (preBalances && postBalances && preBalances.length > 0) {
+          const walletDiff = (postBalances[0] - preBalances[0] + txFee) / 1e9;
+          if (walletDiff > 0) {
+            claimedAmount = walletDiff;
+            console.log(`[INFO] Estimated claimed ${claimedAmount} SOL from balance change`);
           }
         }
       }
@@ -453,10 +469,26 @@ export class SolanaListener {
       let claimedAmount: number | null = null;
       if (claimLogs?.meta?.logMessages) {
         for (const log of claimLogs.meta.logMessages) {
-          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          const match = log.match(/(\d+)\s*[Ll]amports/);
           if (match) {
-            claimedAmount = parseInt(match[1]) / 1e9;
-            console.log(`[INFO] Claimed ${claimedAmount} SOL from game ${targetGameId}`);
+            const parsedAmount = parseInt(match[1]) / 1e9;
+            if (parsedAmount > 0) {
+              claimedAmount = parsedAmount;
+              console.log(`[INFO] Parsed claimed ${claimedAmount} SOL from game ${targetGameId}`);
+            }
+          }
+        }
+      }
+
+      if (!claimedAmount && claimLogs?.meta) {
+        const preBalances = claimLogs.meta.preBalances;
+        const postBalances = claimLogs.meta.postBalances;
+        const txFee = claimLogs.meta.fee || 0;
+        if (preBalances && postBalances && preBalances.length > 0) {
+          const walletDiff = (postBalances[0] - preBalances[0] + txFee) / 1e9;
+          if (walletDiff > 0) {
+            claimedAmount = walletDiff;
+            console.log(`[INFO] Estimated claimed ${claimedAmount} SOL from balance change`);
           }
         }
       }
@@ -962,9 +994,13 @@ export class SolanaListener {
       let claimedAmount = 0;
       if (claimTx?.meta?.logMessages) {
         for (const log of claimTx.meta.logMessages) {
-          const match = log.match(/Claim game \d+: (\d+) Lamports/);
+          const match = log.match(/(\d+)\s*[Ll]amports/);
           if (match) {
-            claimedAmount = parseInt(match[1]) / 1e9;
+            const parsedAmount = parseInt(match[1]) / 1e9;
+            if (parsedAmount > 0) {
+              claimedAmount = parsedAmount;
+              console.log(`[CASHOUT] Parsed claimed amount from logs: ${claimedAmount} SOL`);
+            }
           }
         }
       }
@@ -972,10 +1008,11 @@ export class SolanaListener {
       if (claimedAmount === 0 && claimTx?.meta) {
         const preBalances = claimTx.meta.preBalances;
         const postBalances = claimTx.meta.postBalances;
-        if (preBalances && postBalances && preBalances.length > 1) {
-          const diff = (postBalances[1] - preBalances[1]) / 1e9;
-          if (diff > 0) {
-            claimedAmount = diff;
+        const txFee = claimTx.meta.fee || 0;
+        if (preBalances && postBalances && preBalances.length > 0) {
+          const walletDiff = (postBalances[0] - preBalances[0] + txFee) / 1e9;
+          if (walletDiff > 0) {
+            claimedAmount = walletDiff;
             console.log(`[CASHOUT] Estimated claimed amount from balance change: ${claimedAmount} SOL`);
           }
         }
