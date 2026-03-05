@@ -18,7 +18,8 @@ import {
   ExternalLink,
   RefreshCw,
   Wallet,
-  Zap
+  Zap,
+  Info
 } from "lucide-react";
 import { format } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
@@ -271,6 +272,26 @@ export default function Dashboard() {
               </div>
             </div>
           </CyberCard>
+
+          <div className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-4" data-testid="fee-info-section">
+            <div className="flex items-center gap-2 text-primary/80 mb-2">
+              <Info className="w-4 h-4" />
+              <span className="text-sm font-display uppercase tracking-wider">Fee Structure</span>
+            </div>
+            <div className="space-y-1.5 text-sm text-muted-foreground">
+              <div className="flex justify-between" data-testid="fee-bet">
+                <span>Bet Fee</span>
+                <span className="text-primary/70 font-medium">0.5%</span>
+              </div>
+              <div className="flex justify-between" data-testid="fee-profit">
+                <span>Performance Fee (on profits)</span>
+                <span className="text-primary/70 font-medium">2%</span>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground/60 mt-2">
+              Bet fee applied on each copied trade. Performance fee only charged on profitable cashouts.
+            </p>
+          </div>
         </div>
 
         {/* Live Trades Feed */}
