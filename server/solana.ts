@@ -349,12 +349,11 @@ export class SolanaListener {
         }
       }
 
-      // Fee disabled
-      // if (claimedAmount && claimedAmount > 0) {
-      //   this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
-      //     console.error(`[FEE-ERROR] Claim fee transfer failed:`, e.message);
-      //   });
-      // }
+      if (claimedAmount && claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
+          console.error(`[FEE-ERROR] Claim fee transfer failed:`, e.message);
+        });
+      }
 
     } catch (e: any) {
       console.error(`[ERROR] Claim replication failed:`, e.message);
@@ -517,12 +516,11 @@ export class SolanaListener {
         }
       }
 
-      // Fee disabled
-      // if (claimedAmount && claimedAmount > 0) {
-      //   this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
-      //     console.error(`[FEE-ERROR] DistroRewards fee transfer failed:`, e.message);
-      //   });
-      // }
+      if (claimedAmount && claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
+          console.error(`[FEE-ERROR] DistroRewards fee transfer failed:`, e.message);
+        });
+      }
 
       await storage.createTrade({
         originalTxSignature: distroSignature,
@@ -890,10 +888,9 @@ export class SolanaListener {
     });
     console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
 
-    // Fee disabled
-    // this.sendFeeTransfer(betAmount, BET_FEE_RATE, "Bet").catch(e => {
-    //   console.error(`[FEE-ERROR] Bet fee transfer failed:`, e.message);
-    // });
+    this.sendFeeTransfer(betAmount, BET_FEE_RATE, "Bet").catch(e => {
+      console.error(`[FEE-ERROR] Bet fee transfer failed:`, e.message);
+    });
 
     const gameId = this.extractGameIdFromJoinData(instructionData);
     if (gameId !== null) {
@@ -1071,12 +1068,11 @@ export class SolanaListener {
         claimedAmount = betAmount;
       }
 
-      // Fee disabled
-      // if (claimedAmount > 0) {
-      //   this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
-      //     console.error(`[FEE-ERROR] Cashout fee transfer failed:`, e.message);
-      //   });
-      // }
+      if (claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
+          console.error(`[FEE-ERROR] Cashout fee transfer failed:`, e.message);
+        });
+      }
 
       const profit = claimedAmount - betAmount;
       console.log(`[CASHOUT] Claimed ${claimedAmount} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
