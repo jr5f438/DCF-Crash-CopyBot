@@ -38,7 +38,7 @@ Preferred communication style: Simple, everyday language.
 - **Bot wallet**: Loaded from dashboard-configured private key (stored in `bot_private_key` DB column), falling back to `SOLANA_PRIVATE_KEY` environment variable. Key is validated server-side before saving. Never returned in API responses (only `hasBotPrivateKey` boolean is exposed).
 - **Copy mechanism**: 
   - **Bet (Join) only**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`).
-  - **Cash Out**: Bot does NOT auto-cashout or replicate Claim transactions. User must manually claim via the DCF Crash UI. Claim and DistroRewards events from the target are logged but not acted upon.
+  - **Auto-Claim**: After placing a bet, the bot arms an auto-claim. When the round ends (target Claim or DistroRewards detected), it waits 5 seconds then sends a Claim transaction for the bot's game_id. Uses the bot's PDA and CLAIM_DISCRIMINATOR.
   - **Cashout PnL Detection**: A second `onLogs` subscription monitors the bot wallet for Claim/DistroRewards TXs. When the user manually claims, the bot reads the TX's pre/post balances to calculate the payout, looks up the last bet amount from the trades DB, computes PnL, and sends a 1% fee if profitable.
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from historical TXs, cached in memory)
 - **Fee system**: 0.5% fee on bet transactions, 3% fee on cashout profit (PnL-only, no fee if no profit). Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`.

@@ -24,6 +24,9 @@ export class SolanaListener {
   private isProcessing = false;
   private botPlayerStatePda: PublicKey | null = null;
   private processedClaimSigs: Set<string> = new Set();
+  private lastGameId: number | null = null;
+  private lastBetAmount: number = 0;
+  private pendingAutoClaim: boolean = false;
 
   constructor() {
     this.initWalletFromEnv();
@@ -111,12 +114,18 @@ export class SolanaListener {
                                 logString.includes("Program log: Sending rewards");
 
         if (isClaim && !isDistroRewards) {
-          console.log(`[DETECT] Target Cash Out: ${logs.signature.slice(0, 20)}... (no bot cashout — disabled)`);
+          console.log(`[DETECT] Target Claim: ${logs.signature.slice(0, 20)}...`);
+          if (this.pendingAutoClaim) {
+            this.triggerAutoClaim("Target Claim");
+          }
           return;
         }
 
         if (isDistroRewards) {
-          console.log(`[DETECT] DistroRewards: ${logs.signature.slice(0, 20)}... (ignored)`);
+          console.log(`[DETECT] DistroRewards: ${logs.signature.slice(0, 20)}...`);
+          if (this.pendingAutoClaim) {
+            this.triggerAutoClaim("DistroRewards");
+          }
           return;
         }
 
@@ -243,6 +252,70 @@ export class SolanaListener {
       profit: profit !== null ? profit.toFixed(6) : null,
       errorMessage: null,
     });
+  }
+
+  private triggerAutoClaim(trigger: string) {
+    if (!this.pendingAutoClaim || this.lastGameId === null) return;
+    this.pendingAutoClaim = false;
+    const gameId = this.lastGameId;
+    console.log(`[AUTO-CLAIM] Round ended (${trigger}) — claiming game ${gameId} in 5 seconds...`);
+    setTimeout(() => {
+      this.sendClaimTransaction(gameId).catch(e => {
+        console.error(`[AUTO-CLAIM ERROR] ${e.message}`);
+      });
+    }, 5000);
+  }
+
+  private async sendClaimTransaction(gameId: number) {
+    if (!this.connection || !this.wallet) {
+      console.log(`[AUTO-CLAIM] No connection or wallet — skipping`);
+      return;
+    }
+
+    if (!this.botPlayerStatePda) {
+      await this.findBotPlayerStatePda();
+    }
+    if (!this.botPlayerStatePda) {
+      console.log(`[AUTO-CLAIM] Bot PDA not found — cannot send Claim`);
+      return;
+    }
+
+    const data = Buffer.alloc(10);
+    CLAIM_DISCRIMINATOR.copy(data, 0);
+    data.writeUInt16LE(gameId, 8);
+
+    const claimIx = new TransactionInstruction({
+      programId: DCF_PROGRAM_ID,
+      keys: [
+        { pubkey: this.botPlayerStatePda, isSigner: false, isWritable: true },
+        { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      ],
+      data,
+    });
+
+    const transaction = new Transaction();
+    transaction.add(
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 }),
+      ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 }),
+      claimIx
+    );
+
+    try {
+      const signature = await sendAndConfirmTransaction(
+        this.connection,
+        transaction,
+        [this.wallet],
+        { commitment: 'confirmed', skipPreflight: true }
+      );
+      console.log(`[AUTO-CLAIM] Claim TX sent for game ${gameId}: ${signature}`);
+    } catch (e: any) {
+      if (e.message?.includes('already been processed') || e.message?.includes('AlreadyClaimed')) {
+        console.log(`[AUTO-CLAIM] Game ${gameId} already claimed or processed`);
+      } else {
+        console.error(`[AUTO-CLAIM] Claim TX failed for game ${gameId}: ${e.message?.slice(0, 200)}`);
+      }
+    }
   }
 
   private async replicateBet(targetSignature: string, settings: any) {
@@ -593,7 +666,10 @@ export class SolanaListener {
 
     const gameId = this.extractGameIdFromJoinData(instructionData);
     if (gameId !== null) {
-      console.log(`[INFO] Bet placed for game ${gameId} — cashout disabled, user must claim manually`);
+      this.lastGameId = gameId;
+      this.lastBetAmount = betAmount;
+      this.pendingAutoClaim = true;
+      console.log(`[INFO] Bet placed for game ${gameId} — auto-claim armed, waiting for round to end`);
     }
   }
 
