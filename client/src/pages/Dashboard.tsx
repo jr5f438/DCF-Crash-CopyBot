@@ -23,6 +23,7 @@ import {
 import { format } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { useToast } from "@/hooks/use-toast";
+import { WalletDisplay } from "@/components/WalletDisplay";
 
 export default function Dashboard() {
   const { settings, updateSettings, toggleActive, isUpdating, isToggling } = useSettings();
@@ -79,6 +80,7 @@ export default function Dashboard() {
         </div>
 
         <div className="flex items-center gap-4">
+          <WalletDisplay />
           <div className="hidden md:flex flex-col items-end mr-4">
             <span className="text-xs text-muted-foreground uppercase tracking-widest">System Status</span>
             <span className={`font-mono font-bold ${settings?.isActive ? 'text-primary' : 'text-muted-foreground'}`}>

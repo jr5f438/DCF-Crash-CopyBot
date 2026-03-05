@@ -17,6 +17,7 @@ Preferred communication style: Simple, everyday language.
 - **UI Components**: shadcn/ui (new-york style) built on Radix UI primitives, with Tailwind CSS
 - **Styling**: Dark cyberpunk aesthetic using CSS custom properties (HSL color system), custom fonts (Orbitron for display, Rajdhani for body), neon glow effects
 - **Animations**: Framer Motion for card entrance animations and transitions
+- **Wallet Connection**: Solana wallet adapter (Phantom, Solflare, Backpack) for display-only mode — shows connected wallet address and SOL balance in the header. Bot auto-trading continues via server-side `SOLANA_PRIVATE_KEY`. Components: `WalletProvider.tsx` (context), `WalletDisplay.tsx` (UI). Buffer polyfill added in `main.tsx`.
 - **Path aliases**: `@/` maps to `client/src/`, `@shared/` maps to `shared/`
 
 ### Backend Architecture
