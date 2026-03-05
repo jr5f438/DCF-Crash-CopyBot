@@ -33,6 +33,7 @@ export default function Dashboard() {
   const { toast } = useToast();
 
   const [targetWallet, setTargetWallet] = useState("");
+  const [rpcUrl, setRpcUrl] = useState("");
   const [rpcApiKey, setRpcApiKey] = useState("");
   const [multiplier, setMultiplier] = useState("1.0");
   const [maxBet, setMaxBet] = useState("1.0");
@@ -41,6 +42,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (settings) {
       setTargetWallet(settings.targetWallet || "");
+      setRpcUrl(settings.rpcUrl || "");
       setRpcApiKey(settings.rpcApiKey || "");
       setMultiplier(settings.multiplier || "1.0");
       setMaxBet(settings.maxBet || "1.0");
@@ -50,6 +52,7 @@ export default function Dashboard() {
   const handleSaveSettings = () => {
     const update: any = {
       targetWallet,
+      rpcUrl: rpcUrl || "https://api.mainnet-beta.solana.com",
       rpcApiKey,
       multiplier,
       maxBet,
@@ -190,6 +193,22 @@ export default function Dashboard() {
               </div>
 
               <div className="space-y-2">
+                <Label htmlFor="rpcUrl" className="text-xs font-mono uppercase text-muted-foreground">RPC URL</Label>
+                <div className="relative">
+                  <Input 
+                    id="rpcUrl" 
+                    value={rpcUrl}
+                    onChange={(e) => setRpcUrl(e.target.value)}
+                    className="cyber-input font-mono text-xs pr-10"
+                    placeholder="https://api.mainnet-beta.solana.com"
+                    data-testid="input-rpc-url"
+                  />
+                  <Zap className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
+                </div>
+                <p className="text-xs text-muted-foreground/60">Defaults to public Solana RPC if left empty</p>
+              </div>
+
+              <div className="space-y-2">
                 <Label htmlFor="rpcKey" className="text-xs font-mono uppercase text-muted-foreground">RPC API Key (Optional)</Label>
                 <div className="relative">
                   <Input 
@@ -199,6 +218,7 @@ export default function Dashboard() {
                     onChange={(e) => setRpcApiKey(e.target.value)}
                     className="cyber-input font-mono text-xs pr-10"
                     placeholder="Enter Helius/QuickNode API key..."
+                    data-testid="input-rpc-api-key"
                   />
                   <Zap className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
                 </div>

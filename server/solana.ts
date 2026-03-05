@@ -62,7 +62,7 @@ export class SolanaListener {
       this.initWalletFromEnv();
     }
 
-    let fullRpcUrl = settings.rpcUrl;
+    let fullRpcUrl = settings.rpcUrl || "https://api.mainnet-beta.solana.com";
     if (settings.rpcApiKey) {
       if (fullRpcUrl.includes("helius")) {
         if (!fullRpcUrl.includes("api-key=")) {
