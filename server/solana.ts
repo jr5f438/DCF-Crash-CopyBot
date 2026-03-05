@@ -258,12 +258,12 @@ export class SolanaListener {
     if (!this.pendingAutoClaim || this.lastGameId === null) return;
     this.pendingAutoClaim = false;
     const gameId = this.lastGameId;
-    console.log(`[AUTO-CLAIM] Round ended (${trigger}) — claiming game ${gameId} in 5 seconds...`);
+    console.log(`[AUTO-CLAIM] Round ended (${trigger}) — claiming game ${gameId} in 1 second...`);
     setTimeout(() => {
       this.sendClaimTransaction(gameId).catch(e => {
         console.error(`[AUTO-CLAIM ERROR] ${e.message}`);
       });
-    }, 5000);
+    }, 1000);
   }
 
   private async sendClaimTransaction(gameId: number) {
