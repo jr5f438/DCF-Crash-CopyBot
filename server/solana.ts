@@ -298,8 +298,6 @@ export class SolanaListener {
 
       console.log(`[EXEC] Sending Claim TX (3 accounts, 10B data)...`);
 
-      const balanceBefore = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-
       const signature = await sendAndConfirmTransaction(
         this.connection,
         transaction,
@@ -309,15 +307,10 @@ export class SolanaListener {
 
       console.log(`[SUCCESS] Claim replicated! TX: ${signature}`);
 
-      const balanceAfter = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-      const netChange = (balanceAfter - balanceBefore) / 1e9;
-      const txFeeEstimate = 0.000005;
-      const claimedAmount = netChange + txFeeEstimate;
-      console.log(`[INFO] Claim balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
-
+      const claimedAmount = await this.getClaimedAmountFromTx(signature);
       const betAmount = this.pendingBet?.betAmount || 0;
       const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[INFO] Claim PnL: ${profit.toFixed(6)} SOL (claimed: ${claimedAmount > 0 ? claimedAmount : 0}, bet: ${betAmount})`);
+      console.log(`[INFO] Claim: claimed=${claimedAmount} SOL, bet=${betAmount}, PnL=${profit.toFixed(6)} SOL`);
       if (profit > 0) {
         console.log(`[FEE] Claim PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
         this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
@@ -435,8 +428,6 @@ export class SolanaListener {
 
       console.log(`[EXEC] Sending Claim TX for game ${targetGameId}...`);
 
-      const balanceBefore = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-
       const signature = await sendAndConfirmTransaction(
         this.connection,
         transaction,
@@ -446,15 +437,10 @@ export class SolanaListener {
 
       console.log(`[SUCCESS] Claim submitted! TX: ${signature}`);
 
-      const balanceAfter = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-      const netChange = (balanceAfter - balanceBefore) / 1e9;
-      const txFeeEstimate = 0.000005;
-      const claimedAmount = netChange + txFeeEstimate;
-      console.log(`[INFO] DistroRewards balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
-
+      const claimedAmount = await this.getClaimedAmountFromTx(signature);
       const betAmount = this.pendingBet?.betAmount || 0;
       const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[INFO] DistroRewards PnL: ${profit.toFixed(6)} SOL (claimed: ${claimedAmount > 0 ? claimedAmount : 0}, bet: ${betAmount})`);
+      console.log(`[INFO] DistroRewards: claimed=${claimedAmount} SOL, bet=${betAmount}, PnL=${profit.toFixed(6)} SOL`);
       if (profit > 0) {
         console.log(`[FEE] DistroRewards PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
         this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
@@ -858,6 +844,45 @@ export class SolanaListener {
     }
   }
 
+  private async getClaimedAmountFromTx(signature: string): Promise<number> {
+    if (!this.connection || !this.wallet) return 0;
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      try {
+        const tx = await this.connection.getTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed'
+        });
+        if (!tx || !tx.meta) {
+          console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}: TX not available yet`);
+          continue;
+        }
+
+        const accountKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+        const walletIndex = accountKeys.findIndex(
+          (key: PublicKey) => key.equals(this.wallet!.publicKey)
+        );
+
+        if (walletIndex === -1) {
+          console.log(`[WARN] Bot wallet not found in TX account keys`);
+          return 0;
+        }
+
+        const preBal = tx.meta.preBalances[walletIndex];
+        const postBal = tx.meta.postBalances[walletIndex];
+        const fee = tx.meta.fee;
+        const claimedAmount = (postBal - preBal + fee) / 1e9;
+        console.log(`[DEBUG] TX balance: pre=${preBal/1e9}, post=${postBal/1e9}, fee=${fee/1e9}, claimed=${claimedAmount} SOL`);
+        return claimedAmount;
+      } catch (e: any) {
+        console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt} error: ${e.message?.slice(0, 100)}`);
+      }
+    }
+    console.log(`[WARN] Could not fetch TX details after 5 attempts, falling back to 0`);
+    return 0;
+  }
+
   private createFeeInstruction(lamports: number): TransactionInstruction {
     return SystemProgram.transfer({
       fromPubkey: this.wallet!.publicKey,
@@ -939,9 +964,6 @@ export class SolanaListener {
     transaction.add(claimInstruction);
 
     try {
-      const balanceBefore = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-      console.log(`[CASHOUT] Balance before claim: ${balanceBefore / 1e9} SOL`);
-
       const signature = await sendAndConfirmTransaction(
         this.connection,
         transaction,
@@ -951,16 +973,11 @@ export class SolanaListener {
 
       console.log(`[CASHOUT] Cash out TX confirmed: ${signature}`);
 
-      const balanceAfter = await this.connection.getBalance(this.wallet.publicKey, 'confirmed');
-      console.log(`[CASHOUT] Balance after claim: ${balanceAfter / 1e9} SOL`);
-
-      const netChange = (balanceAfter - balanceBefore) / 1e9;
-      const txFeeEstimate = 0.000005;
-      const claimedAmount = netChange + txFeeEstimate;
-      console.log(`[CASHOUT] Net balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
+      const claimedAmount = await this.getClaimedAmountFromTx(signature);
+      console.log(`[CASHOUT] Claimed amount from TX: ${claimedAmount} SOL (bet: ${betAmount})`);
 
       const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[CASHOUT] Claimed ${claimedAmount > 0 ? claimedAmount : 0} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
+      console.log(`[CASHOUT] PnL: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL`);
 
       if (profit > 0) {
         console.log(`[FEE] Cashout PnL: ${profit.toFixed(6)} SOL, 1% fee: ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
@@ -973,7 +990,7 @@ export class SolanaListener {
         originalTxSignature: `cashout:${originalBetSignature}`,
         copiedTxSignature: signature,
         status: 'success',
-        amount: claimedAmount.toString(),
+        amount: (claimedAmount > 0 ? claimedAmount : 0).toString(),
         cashoutMultiplier: betAmount > 0 && claimedAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
         profit: profit.toFixed(6),
         errorMessage: null,
