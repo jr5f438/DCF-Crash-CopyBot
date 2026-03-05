@@ -215,27 +215,32 @@ export class SolanaListener {
 
     const lastBetTrade = await storage.getLastBetTrade();
     const betAmount = lastBetTrade ? parseFloat(lastBetTrade.amount || '0') : 0;
-    const profit = claimedAmount - betAmount;
 
-    console.log(`[CASHOUT-DETECT] Claimed: ${claimedAmount.toFixed(6)} SOL, Last bet: ${betAmount.toFixed(6)} SOL, PnL: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL`);
-
-    if (profit > 0) {
-      const feeAmount = profit * CASHOUT_FEE_RATE;
-      console.log(`[FEE] PnL fee: 3% of ${profit.toFixed(6)} = ${feeAmount.toFixed(6)} SOL`);
-      this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout PnL").catch((e: any) => {
-        console.error(`[FEE-ERROR] Cashout PnL fee transfer failed:`, e.message);
-      });
+    if (!lastBetTrade || betAmount <= 0) {
+      console.log(`[CASHOUT-DETECT] No matching bet trade found in DB — cannot calculate PnL, skipping fee`);
     } else {
-      console.log(`[CASHOUT-DETECT] No profit (PnL: ${profit.toFixed(6)}) — no fee charged`);
+      const profit = claimedAmount - betAmount;
+      console.log(`[CASHOUT-DETECT] Claimed: ${claimedAmount.toFixed(6)} SOL, Last bet: ${betAmount.toFixed(6)} SOL, PnL: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL`);
+
+      if (profit > 0) {
+        const feeAmount = profit * CASHOUT_FEE_RATE;
+        console.log(`[FEE] PnL fee: 3% of ${profit.toFixed(6)} = ${feeAmount.toFixed(6)} SOL`);
+        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout PnL").catch((e: any) => {
+          console.error(`[FEE-ERROR] Cashout PnL fee transfer failed:`, e.message);
+        });
+      } else {
+        console.log(`[CASHOUT-DETECT] No profit (PnL: ${profit.toFixed(6)}) — no fee charged`);
+      }
     }
 
+    const profit = betAmount > 0 ? claimedAmount - betAmount : null;
     await storage.createTrade({
       originalTxSignature: `cashout-detected:${signature}`,
       copiedTxSignature: signature,
       status: 'success',
       amount: claimedAmount.toFixed(6),
       cashoutMultiplier: betAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
-      profit: profit.toFixed(6),
+      profit: profit !== null ? profit.toFixed(6) : null,
       errorMessage: null,
     });
   }
