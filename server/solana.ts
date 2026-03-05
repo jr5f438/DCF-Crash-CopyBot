@@ -307,10 +307,21 @@ export class SolanaListener {
 
       console.log(`[SUCCESS] Claim replicated! TX: ${signature}`);
 
-      const claimLogs = await this.connection.getTransaction(signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
+      let claimLogs = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        try {
+          claimLogs = await this.connection.getTransaction(signature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed'
+          });
+          if (claimLogs) break;
+          console.log(`[INFO] Claim TX data not available yet (attempt ${attempt + 1}/5)...`);
+        } catch (e: any) {
+          console.log(`[WARN] getTransaction attempt ${attempt + 1} failed: ${e.message}`);
+        }
+      }
+
       let claimedAmount: number | null = null;
       if (claimLogs?.meta?.logMessages) {
         for (const log of claimLogs.meta.logMessages) {
@@ -339,7 +350,9 @@ export class SolanaListener {
       }
 
       if (claimedAmount && claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch(() => {});
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
+          console.error(`[FEE-ERROR] Claim fee transfer failed:`, e.message);
+        });
       }
 
     } catch (e: any) {
@@ -461,11 +474,21 @@ export class SolanaListener {
 
       console.log(`[SUCCESS] Claim submitted! TX: ${signature}`);
 
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      const claimLogs = await this.connection.getTransaction(signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
+      let claimLogs = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        try {
+          claimLogs = await this.connection.getTransaction(signature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed'
+          });
+          if (claimLogs) break;
+          console.log(`[INFO] DistroRewards Claim TX data not available yet (attempt ${attempt + 1}/5)...`);
+        } catch (e: any) {
+          console.log(`[WARN] getTransaction attempt ${attempt + 1} failed: ${e.message}`);
+        }
+      }
+
       let claimedAmount: number | null = null;
       if (claimLogs?.meta?.logMessages) {
         for (const log of claimLogs.meta.logMessages) {
@@ -494,7 +517,9 @@ export class SolanaListener {
       }
 
       if (claimedAmount && claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch(() => {});
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
+          console.error(`[FEE-ERROR] DistroRewards fee transfer failed:`, e.message);
+        });
       }
 
       await storage.createTrade({
@@ -980,18 +1005,23 @@ export class SolanaListener {
 
       console.log(`[CASHOUT] Cash out TX confirmed: ${signature}`);
 
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      let claimTx;
-      try {
-        claimTx = await this.connection.getTransaction(signature, {
-          maxSupportedTransactionVersion: 0,
-          commitment: 'confirmed'
-        });
-      } catch {
-        console.log(`[WARN] Could not fetch cashout TX details for P/L calculation`);
+      let claimTx = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        try {
+          claimTx = await this.connection.getTransaction(signature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed'
+          });
+          if (claimTx) break;
+          console.log(`[CASHOUT] TX data not available yet (attempt ${attempt + 1}/5)...`);
+        } catch (e: any) {
+          console.log(`[WARN] getTransaction attempt ${attempt + 1} failed: ${e.message}`);
+        }
       }
 
       let claimedAmount = 0;
+
       if (claimTx?.meta?.logMessages) {
         for (const log of claimTx.meta.logMessages) {
           const match = log.match(/(\d+)\s*[Ll]amports/);
@@ -1018,8 +1048,15 @@ export class SolanaListener {
         }
       }
 
+      if (claimedAmount === 0 && !claimTx) {
+        console.log(`[WARN] Could not fetch TX data after 5 attempts — using bet amount as fallback for fee`);
+        claimedAmount = betAmount;
+      }
+
       if (claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch(() => {});
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
+          console.error(`[FEE-ERROR] Cashout fee transfer failed:`, e.message);
+        });
       }
 
       const profit = claimedAmount - betAmount;
