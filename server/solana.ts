@@ -37,13 +37,21 @@ export class SolanaListener {
 
     let fullRpcUrl = settings.rpcUrl;
     if (settings.rpcApiKey) {
-      if (!fullRpcUrl.includes("api-key=") && fullRpcUrl.includes("helius")) {
-        fullRpcUrl += `?api-key=${settings.rpcApiKey}`;
+      if (fullRpcUrl.includes("helius")) {
+        if (!fullRpcUrl.includes("api-key=")) {
+          fullRpcUrl += (fullRpcUrl.includes("?") ? "&" : "?") + `api-key=${settings.rpcApiKey}`;
+        }
       } else if (fullRpcUrl.includes("quiknode")) {
         if (!fullRpcUrl.endsWith("/") && !settings.rpcApiKey.startsWith("/")) {
           fullRpcUrl += "/";
         }
         fullRpcUrl += settings.rpcApiKey;
+      } else if (fullRpcUrl === "https://api.mainnet-beta.solana.com" || fullRpcUrl.includes("solana.com")) {
+        console.log(`[WARN] Public Solana RPC does not support API keys. Consider using a paid RPC provider (Helius, QuikNode, etc.) for reliable operation.`);
+      } else {
+        if (!fullRpcUrl.includes("api-key") && !fullRpcUrl.includes("apikey")) {
+          fullRpcUrl += (fullRpcUrl.includes("?") ? "&" : "?") + `api-key=${settings.rpcApiKey}`;
+        }
       }
     }
 
@@ -95,13 +103,8 @@ export class SolanaListener {
           this.extractBotPdaFromDistro(logs.signature).catch(() => {});
         }
 
-        if (isClaim && this.wallet && !isDistroRewards) {
-          this.isProcessing = true;
-          try {
-            await this.replicateClaim(logs.signature, settings);
-          } finally {
-            this.isProcessing = false;
-          }
+        if (isClaim && !isDistroRewards) {
+          console.log(`[DETECT] Target Claim detected (auto-cashout handles our claims separately)`);
         }
       },
       "confirmed"
@@ -114,20 +117,20 @@ export class SolanaListener {
     console.log(`[ACTION] Replicating bet from TX: ${targetSignature.slice(0, 20)}...`);
 
     try {
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await new Promise(resolve => setTimeout(resolve, 3000));
 
-      let tx = await this.connection.getTransaction(targetSignature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
-
-      if (!tx || !tx.meta) {
-        console.log(`[WARN] TX not available yet, retrying in 3s...`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        tx = await this.connection!.getTransaction(targetSignature, {
-          maxSupportedTransactionVersion: 0,
-          commitment: 'confirmed'
-        });
+      let tx: any = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          tx = await this.connection.getTransaction(targetSignature, {
+            maxSupportedTransactionVersion: 0,
+            commitment: 'confirmed'
+          });
+          if (tx && tx.meta) break;
+        } catch (retryErr: any) {
+          console.log(`[WARN] getTransaction attempt ${attempt + 1} failed: ${retryErr.message?.slice(0, 80)}`);
+        }
+        await new Promise(resolve => setTimeout(resolve, 3000 * (attempt + 1)));
       }
 
       if (!tx || !tx.meta) {
@@ -434,12 +437,18 @@ export class SolanaListener {
   private async extractBotPdaFromDistro(signature: string) {
     if (!this.connection || !this.wallet || this.botPlayerStatePda) return;
 
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, 3000));
 
-    const tx = await this.connection.getTransaction(signature, {
-      maxSupportedTransactionVersion: 0,
-      commitment: 'confirmed'
-    });
+    let tx;
+    try {
+      tx = await this.connection.getTransaction(signature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: 'confirmed'
+      });
+    } catch (e: any) {
+      console.log(`[WARN] Failed to fetch DistroRewards TX: ${e.message?.slice(0, 80)}`);
+      return;
+    }
 
     if (!tx || !tx.meta) return;
 
@@ -483,7 +492,7 @@ export class SolanaListener {
       const sigs = await this.connection.getSignaturesForAddress(this.wallet.publicKey, { limit: 20 });
 
       for (const sig of sigs) {
-        await new Promise(r => setTimeout(r, 300));
+        await new Promise(r => setTimeout(r, 500));
 
         let tx;
         try {
