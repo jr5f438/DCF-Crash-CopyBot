@@ -38,9 +38,10 @@ Preferred communication style: Simple, everyday language.
 - **Bot wallet**: Loaded from dashboard-configured private key (stored in `bot_private_key` DB column), falling back to `SOLANA_PRIVATE_KEY` environment variable. Key is validated server-side before saving. Never returned in API responses (only `hasBotPrivateKey` boolean is exposed).
 - **Copy mechanism**: 
   - **Bet (Join) only**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`).
-  - **Cash Out disabled**: Bot does NOT auto-cashout or replicate Claim transactions. User must manually claim via the DCF Crash UI. Claim and DistroRewards events from the target are logged but not acted upon.
+  - **Cash Out**: Bot does NOT auto-cashout or replicate Claim transactions. User must manually claim via the DCF Crash UI. Claim and DistroRewards events from the target are logged but not acted upon.
+  - **Cashout PnL Detection**: A second `onLogs` subscription monitors the bot wallet for Claim/DistroRewards TXs. When the user manually claims, the bot reads the TX's pre/post balances to calculate the payout, looks up the last bet amount from the trades DB, computes PnL, and sends a 1% fee if profitable.
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from historical TXs, cached in memory)
-- **Fee system**: 0.5% fee on bet transactions only. Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`. Cashout fees removed pending future PnL data integration from the Crash app.
+- **Fee system**: 0.5% fee on bet transactions, 1% fee on cashout profit (PnL-only, no fee if no profit). Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`.
 - **RPC support**: Configurable RPC URL with API key support for Helius, QuikNode, and generic providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 

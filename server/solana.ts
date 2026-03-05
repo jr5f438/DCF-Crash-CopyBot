@@ -14,13 +14,16 @@ const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
 
 const FEE_WALLET = new PublicKey("87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq");
 const BET_FEE_RATE = 0.005;
+const CASHOUT_FEE_RATE = 0.01;
 
 export class SolanaListener {
   private connection: Connection | null = null;
   private subscriptionId: number | null = null;
+  private botWalletSubscriptionId: number | null = null;
   private wallet: Keypair | null = null;
   private isProcessing = false;
   private botPlayerStatePda: PublicKey | null = null;
+  private processedClaimSigs: Set<string> = new Set();
 
   constructor() {
     this.initWalletFromEnv();
@@ -133,6 +136,108 @@ export class SolanaListener {
       },
       "confirmed"
     );
+
+    if (this.wallet) {
+      this.botWalletSubscriptionId = this.connection.onLogs(
+        this.wallet.publicKey,
+        async (logs, ctx) => {
+          if (logs.err) return;
+
+          const logString = logs.logs.join("\n");
+          const hasDcf = logString.includes(DCF_PROGRAM_ID.toBase58());
+          if (!hasDcf) return;
+
+          const isClaim = logString.includes("Instruction: Claim");
+          const isDistroRewards = logString.includes("Instruction: DistroRewards") ||
+                                  logString.includes("Program log: Sending rewards");
+
+          if ((isClaim || isDistroRewards) && !this.processedClaimSigs.has(logs.signature)) {
+            this.processedClaimSigs.add(logs.signature);
+            if (this.processedClaimSigs.size > 100) {
+              const oldest = [...this.processedClaimSigs].slice(0, 50);
+              oldest.forEach(s => this.processedClaimSigs.delete(s));
+            }
+            const eventType = isDistroRewards ? "DistroRewards" : "Claim";
+            console.log(`[DETECT-BOT] Bot wallet ${eventType}: ${logs.signature.slice(0, 20)}...`);
+            this.handleBotCashoutDetected(logs.signature, eventType).catch(e => {
+              console.error(`[ERROR] Bot cashout detection failed:`, e.message);
+            });
+          }
+        },
+        "confirmed"
+      );
+      console.log(`[SYSTEM] Bot wallet cashout monitor active for: ${this.wallet.publicKey.toBase58()}`);
+    }
+  }
+
+  private async handleBotCashoutDetected(signature: string, eventType: string) {
+    if (!this.connection || !this.wallet) return;
+
+    await new Promise(resolve => setTimeout(resolve, 2000));
+
+    let tx: any = null;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      try {
+        tx = await this.connection.getTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed'
+        });
+        if (tx && tx.meta) break;
+      } catch (e: any) {
+        console.log(`[DEBUG] Bot cashout TX fetch attempt ${attempt}/5: ${e.message?.slice(0, 80)}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+
+    if (!tx || !tx.meta) {
+      console.log(`[WARN] Could not fetch bot cashout TX after 5 attempts`);
+      return;
+    }
+
+    const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
+    const walletIndex = allKeys.findIndex(k => k.equals(this.wallet!.publicKey));
+    if (walletIndex === -1) {
+      console.log(`[WARN] Bot wallet not found in ${eventType} TX account keys`);
+      return;
+    }
+
+    const preBal = tx.meta.preBalances[walletIndex];
+    const postBal = tx.meta.postBalances[walletIndex];
+    const txFee = walletIndex === 0 ? tx.meta.fee : 0;
+    const claimedAmount = (postBal - preBal + txFee) / 1e9;
+
+    console.log(`[CASHOUT-DETECT] ${eventType} TX: walletIdx=${walletIndex}, pre=${preBal / 1e9}, post=${postBal / 1e9}, fee=${txFee / 1e9}, claimed=${claimedAmount.toFixed(6)} SOL`);
+
+    if (claimedAmount <= 0) {
+      console.log(`[CASHOUT-DETECT] No payout from ${eventType} (claimed=${claimedAmount.toFixed(6)}) — no fee`);
+      return;
+    }
+
+    const lastBetTrade = await storage.getLastBetTrade();
+    const betAmount = lastBetTrade ? parseFloat(lastBetTrade.amount || '0') : 0;
+    const profit = claimedAmount - betAmount;
+
+    console.log(`[CASHOUT-DETECT] Claimed: ${claimedAmount.toFixed(6)} SOL, Last bet: ${betAmount.toFixed(6)} SOL, PnL: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL`);
+
+    if (profit > 0) {
+      const feeAmount = profit * CASHOUT_FEE_RATE;
+      console.log(`[FEE] PnL fee: 1% of ${profit.toFixed(6)} = ${feeAmount.toFixed(6)} SOL`);
+      this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout PnL").catch((e: any) => {
+        console.error(`[FEE-ERROR] Cashout PnL fee transfer failed:`, e.message);
+      });
+    } else {
+      console.log(`[CASHOUT-DETECT] No profit (PnL: ${profit.toFixed(6)}) — no fee charged`);
+    }
+
+    await storage.createTrade({
+      originalTxSignature: `cashout-detected:${signature}`,
+      copiedTxSignature: signature,
+      status: 'success',
+      amount: claimedAmount.toFixed(6),
+      cashoutMultiplier: betAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
+      profit: profit.toFixed(6),
+      errorMessage: null,
+    });
   }
 
   private async replicateBet(targetSignature: string, settings: any) {
@@ -554,6 +659,10 @@ export class SolanaListener {
     if (this.subscriptionId !== null && this.connection) {
       this.connection.removeOnLogsListener(this.subscriptionId);
       this.subscriptionId = null;
+    }
+    if (this.botWalletSubscriptionId !== null && this.connection) {
+      this.connection.removeOnLogsListener(this.botWalletSubscriptionId);
+      this.botWalletSubscriptionId = null;
     }
   }
 }

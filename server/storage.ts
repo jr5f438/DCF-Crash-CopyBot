@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { settings, trades, type Settings, type InsertSettings, type Trade, type InsertTrade } from "@shared/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, notLike } from "drizzle-orm";
 
 export interface IStorage {
   getSettings(): Promise<Settings | undefined>;
@@ -8,6 +8,7 @@ export interface IStorage {
   getTrades(): Promise<Trade[]>;
   createTrade(trade: InsertTrade): Promise<Trade>;
   clearTrades(): Promise<void>;
+  getLastBetTrade(): Promise<Trade | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -38,6 +39,14 @@ export class DatabaseStorage implements IStorage {
 
   async clearTrades(): Promise<void> {
     await db.delete(trades);
+  }
+
+  async getLastBetTrade(): Promise<Trade | undefined> {
+    const [trade] = await db.select().from(trades)
+      .where(notLike(trades.originalTxSignature, 'cashout%'))
+      .orderBy(desc(trades.createdAt))
+      .limit(1);
+    return trade;
   }
 }
 
