@@ -644,8 +644,7 @@ export class SolanaListener {
     if (targetBetSol > 0) {
       console.log(`[BET] Target bet: ${targetBetSol} SOL (from balance change)`);
       if (targetBetSol > maxBetSol) {
-        console.log(`[SKIP] Target bet ${targetBetSol} SOL exceeds max bet ${maxBetSol} SOL — skipping this trade`);
-        return;
+        console.log(`[WARN] Target bet ${targetBetSol} SOL exceeds max bet ${maxBetSol} SOL — bot will bet same amount as target (DCF uses fixed bet per instruction)`);
       }
     } else {
       console.log(`[BET] Could not determine target bet from balance — proceeding with instruction copy`);
