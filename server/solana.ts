@@ -770,12 +770,7 @@ export class SolanaListener {
       console.log(`[DEBUG] Preserved ${preInstructions.length} compute budget instructions`);
     }
 
-    const betFeeLamports = Math.round(betAmount * BET_FEE_RATE * 1e9);
-    const feeInstruction = betFeeLamports > 0 ? this.createFeeInstruction(betFeeLamports) : null;
-    const allInstructions = [...preInstructions, dcfInstruction, ...(feeInstruction ? [feeInstruction] : [])];
-    if (feeInstruction) {
-      console.log(`[FEE] Bet fee: ${(betAmount * BET_FEE_RATE).toFixed(6)} SOL (${(BET_FEE_RATE * 100).toFixed(1)}% of ${betAmount} SOL)`);
-    }
+    const allInstructions = [...preInstructions, dcfInstruction];
     let signature: string;
 
     if (isVersioned && hasALTs && message.addressTableLookups?.length > 0) {
@@ -835,6 +830,10 @@ export class SolanaListener {
       errorMessage: null,
     });
     console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
+
+    this.sendFeeTransfer(betAmount, BET_FEE_RATE, "Bet").catch(e => {
+      console.error(`[FEE-ERROR] Bet fee transfer failed:`, e.message);
+    });
 
     const gameId = this.extractGameIdFromJoinData(instructionData);
     if (gameId !== null) {
