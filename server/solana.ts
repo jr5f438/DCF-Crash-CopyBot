@@ -848,38 +848,29 @@ export class SolanaListener {
     if (!this.connection || !this.wallet) return 0;
 
     for (let attempt = 1; attempt <= 5; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      const delay = attempt === 1 ? 1000 : 2000;
+      await new Promise(resolve => setTimeout(resolve, delay));
       try {
         const tx = await this.connection.getTransaction(signature, {
           maxSupportedTransactionVersion: 0,
           commitment: 'confirmed'
         });
         if (!tx || !tx.meta) {
-          console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}: TX not available yet`);
+          console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}/5: TX not available yet`);
           continue;
         }
 
-        const accountKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
-        const walletIndex = accountKeys.findIndex(
-          (key: PublicKey) => key.equals(this.wallet!.publicKey)
-        );
-
-        if (walletIndex === -1) {
-          console.log(`[WARN] Bot wallet not found in TX account keys`);
-          return 0;
-        }
-
-        const preBal = tx.meta.preBalances[walletIndex];
-        const postBal = tx.meta.postBalances[walletIndex];
+        const preBal = tx.meta.preBalances[0];
+        const postBal = tx.meta.postBalances[0];
         const fee = tx.meta.fee;
         const claimedAmount = (postBal - preBal + fee) / 1e9;
-        console.log(`[DEBUG] TX balance: pre=${preBal/1e9}, post=${postBal/1e9}, fee=${fee/1e9}, claimed=${claimedAmount} SOL`);
+        console.log(`[DEBUG] TX ${signature.slice(0,20)}... pre=${preBal/1e9}, post=${postBal/1e9}, fee=${fee/1e9}, claimed=${claimedAmount} SOL`);
         return claimedAmount;
       } catch (e: any) {
-        console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt} error: ${e.message?.slice(0, 100)}`);
+        console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}/5 error: ${e.message?.slice(0, 100)}`);
       }
     }
-    console.log(`[WARN] Could not fetch TX details after 5 attempts, falling back to 0`);
+    console.log(`[WARN] Could not fetch TX details after 5 attempts for ${signature.slice(0,20)}...`);
     return 0;
   }
 
