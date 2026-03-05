@@ -861,7 +861,10 @@ export class SolanaListener {
   private async sendFeeTransfer(amountSol: number, feeRate: number, label: string) {
     if (!this.connection || !this.wallet) return;
     const feeLamports = Math.round(amountSol * feeRate * 1e9);
-    if (feeLamports <= 0) return;
+    if (feeLamports < 5000) {
+      console.log(`[FEE] ${label} fee too small (${feeLamports} lamports) — skipping`);
+      return;
+    }
 
     try {
       const feeTx = new Transaction();
