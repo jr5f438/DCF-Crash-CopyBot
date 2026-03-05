@@ -36,11 +36,11 @@ Preferred communication style: Simple, everyday language.
 - **Program monitored**: `DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E` (DCF program)
 - **Bot wallet**: Loaded from `SOLANA_PRIVATE_KEY` environment variable (base58-encoded secret key)
 - **Copy mechanism**: 
-  - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet
-  - **Auto-Cashout**: After copying a bet, extracts game_id from Join instruction data bytes[8..10], then sends a Claim instruction after a configurable delay (default 5 seconds). This is necessary because DCF Crash cashouts are off-chain (player signals game server via WebSocket), not on-chain transactions the bot can copy.
+  - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`) and stores as pending bet.
+  - **Cash Out (Claim)**: When target sends a Claim instruction (on-chain cash-out), bot immediately sends its own Claim for the same game_id. Claim priority: target's Claim event triggers immediate bot cashout. A configurable fallback timer (default 5s) auto-cashes out if the target's Claim is missed.
   - **DistroRewards**: Dealer-settled batch TXs that distribute rewards after a round ends. Bot uses these to discover its player state PDA. Structure: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from successful TXs, cached in memory)
-- **RPC support**: Configurable RPC URL with API key support for Helius and QuikNode providers
+- **RPC support**: Configurable RPC URL with API key support for Helius, QuikNode, and generic providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 
 ### Data Storage

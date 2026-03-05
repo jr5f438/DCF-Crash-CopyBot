@@ -233,13 +233,13 @@ export default function Dashboard() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="cashoutDelay" className="text-xs font-mono uppercase text-muted-foreground">Auto-Cashout Delay (seconds)</Label>
+                <Label htmlFor="cashoutDelay" className="text-xs font-mono uppercase text-muted-foreground">Fallback Cashout Delay (seconds)</Label>
                 <div className="relative">
                   <Input 
                     id="cashoutDelay" 
                     type="number"
                     min="1"
-                    max="60"
+                    max="120"
                     step="1"
                     value={autoCashoutDelay}
                     onChange={(e) => setAutoCashoutDelay(e.target.value)}
@@ -249,7 +249,7 @@ export default function Dashboard() {
                   <span className="absolute right-3 top-2.5 text-xs text-muted-foreground">sec</span>
                 </div>
                 <p className="text-[10px] text-muted-foreground/70 font-mono">
-                  Bot claims winnings this many seconds after betting. Lower = safer, higher = more profit potential.
+                  Bot cashes out when the target does. If the target's cashout is missed, bot auto-cashes out after this delay as a safety net.
                 </p>
               </div>
 

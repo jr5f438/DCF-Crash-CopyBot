@@ -18,6 +18,9 @@ export class SolanaListener {
   private wallet: Keypair | null = null;
   private isProcessing = false;
   private botPlayerStatePda: PublicKey | null = null;
+  private pendingBet: { gameId: number; betAmount: number; betSignature: string } | null = null;
+  private autoCashoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private cashoutInProgress = false;
 
   constructor() {
     if (process.env.SOLANA_PRIVATE_KEY) {
@@ -76,35 +79,54 @@ export class SolanaListener {
       targetWallet,
       async (logs, ctx) => {
         if (logs.err) return;
-        if (this.isProcessing) {
-          console.log(`[SKIP] Already processing, skipping ${logs.signature.slice(0, 12)}...`);
-          return;
-        }
 
         const logString = logs.logs.join("\n");
-        console.log(`[DETECT] Activity: ${logs.signature.slice(0, 20)}...`);
-
         const isBet = logString.includes("Instruction: Join");
         const isClaim = logString.includes("Instruction: Claim");
         const isDistroRewards = logString.includes("Instruction: DistroRewards") ||
                                 logString.includes("Program log: Sending rewards");
 
+        if (isClaim && this.wallet && !isDistroRewards) {
+          console.log(`[DETECT] Target Cash Out: ${logs.signature.slice(0, 20)}...`);
+          if (this.pendingBet && !this.cashoutInProgress) {
+            console.log(`[ACTION] Target cashed out! Immediately cashing out bot's bet...`);
+            if (this.autoCashoutTimer) {
+              clearTimeout(this.autoCashoutTimer);
+              this.autoCashoutTimer = null;
+              console.log(`[INFO] Cancelled fallback auto-cashout timer`);
+            }
+            const { gameId, betAmount, betSignature } = this.pendingBet;
+            this.cashoutInProgress = true;
+            this.sendCashout(gameId, betAmount, betSignature).catch(e => {
+              console.error(`[ERROR] Cash out failed:`, e.message);
+            }).finally(() => {
+              this.cashoutInProgress = false;
+              this.pendingBet = null;
+            });
+          } else if (!this.pendingBet) {
+            console.log(`[INFO] Target Claim detected but no pending bot bet to cash out`);
+          }
+          return;
+        }
+
+        if (isDistroRewards && this.wallet) {
+          console.log(`[DETECT] DistroRewards (dealer settlement): ${logs.signature.slice(0, 20)}...`);
+          this.extractBotPdaFromDistro(logs.signature).catch(() => {});
+          return;
+        }
+
         if (isBet && this.wallet && !isClaim && !isDistroRewards) {
+          if (this.isProcessing) {
+            console.log(`[SKIP] Already processing a bet, skipping ${logs.signature.slice(0, 12)}...`);
+            return;
+          }
+          console.log(`[DETECT] Target bet: ${logs.signature.slice(0, 20)}...`);
           this.isProcessing = true;
           try {
             await this.replicateBet(logs.signature, settings);
           } finally {
             this.isProcessing = false;
           }
-        }
-
-        if (isDistroRewards && this.wallet) {
-          console.log(`[DETECT] DistroRewards (dealer settlement) detected`);
-          this.extractBotPdaFromDistro(logs.signature).catch(() => {});
-        }
-
-        if (isClaim && !isDistroRewards) {
-          console.log(`[DETECT] Target Claim detected (auto-cashout handles our claims separately)`);
         }
       },
       "confirmed"
@@ -757,19 +779,29 @@ export class SolanaListener {
     });
     console.log(`[SUCCESS] DCF bet replicated! TX: ${signature}`);
 
-    const autoCashoutDelay = settings.autoCashoutDelay ?? 5;
-    if (autoCashoutDelay > 0) {
-      const gameId = this.extractGameIdFromJoinData(instructionData);
-      if (gameId !== null) {
-        console.log(`[AUTO-CASHOUT] Will claim game ${gameId} in ${autoCashoutDelay}s...`);
-        setTimeout(() => {
-          this.autoCashout(gameId, betAmount, targetSignature).catch(e => {
-            console.error(`[ERROR] Auto-cashout failed:`, e.message);
-          });
+    const gameId = this.extractGameIdFromJoinData(instructionData);
+    if (gameId !== null) {
+      this.pendingBet = { gameId, betAmount, betSignature: targetSignature };
+      console.log(`[WAITING] Bet placed for game ${gameId} — waiting for target to Cash Out...`);
+
+      const autoCashoutDelay = settings.autoCashoutDelay ?? 5;
+      if (autoCashoutDelay > 0) {
+        if (this.autoCashoutTimer) clearTimeout(this.autoCashoutTimer);
+        this.autoCashoutTimer = setTimeout(() => {
+          if (this.pendingBet && !this.cashoutInProgress) {
+            console.log(`[FALLBACK] Target hasn't cashed out in ${autoCashoutDelay}s — auto-cashing out...`);
+            this.cashoutInProgress = true;
+            this.sendCashout(gameId, betAmount, targetSignature).catch(e => {
+              console.error(`[ERROR] Fallback cashout failed:`, e.message);
+            }).finally(() => {
+              this.cashoutInProgress = false;
+              this.pendingBet = null;
+            });
+          }
         }, autoCashoutDelay * 1000);
-      } else {
-        console.log(`[WARN] Could not extract game_id from Join instruction - no auto-cashout`);
       }
+    } else {
+      console.log(`[WARN] Could not extract game_id from Join instruction — cannot track cashout`);
     }
   }
 
@@ -784,16 +816,16 @@ export class SolanaListener {
     return gameId;
   }
 
-  private async autoCashout(gameId: number, betAmount: number, originalBetSignature: string) {
+  private async sendCashout(gameId: number, betAmount: number, originalBetSignature: string) {
     if (!this.connection || !this.wallet) return;
 
     const botPda = this.botPlayerStatePda || await this.findBotPlayerStatePda();
     if (!botPda) {
-      console.log(`[AUTO-CASHOUT] No bot PDA found - cannot cashout`);
+      console.log(`[CASHOUT] No bot PDA found — cannot cash out`);
       return;
     }
 
-    console.log(`[AUTO-CASHOUT] Sending Claim for game ${gameId} using PDA: ${botPda.toBase58()}`);
+    console.log(`[CASHOUT] Sending Claim for game ${gameId} using PDA: ${botPda.toBase58()}`);
 
     const gameIdBytes = Buffer.alloc(2);
     gameIdBytes.writeUInt16LE(gameId, 0);
@@ -825,13 +857,18 @@ export class SolanaListener {
         { commitment: 'confirmed', skipPreflight: true }
       );
 
-      console.log(`[AUTO-CASHOUT] Claim TX confirmed: ${signature}`);
+      console.log(`[CASHOUT] Cash out TX confirmed: ${signature}`);
 
       await new Promise(resolve => setTimeout(resolve, 2000));
-      const claimTx = await this.connection.getTransaction(signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
+      let claimTx;
+      try {
+        claimTx = await this.connection.getTransaction(signature, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed'
+        });
+      } catch {
+        console.log(`[WARN] Could not fetch cashout TX details for P/L calculation`);
+      }
 
       let claimedAmount = 0;
       if (claimTx?.meta?.logMessages) {
@@ -843,20 +880,32 @@ export class SolanaListener {
         }
       }
 
+      if (claimedAmount === 0 && claimTx?.meta) {
+        const preBalances = claimTx.meta.preBalances;
+        const postBalances = claimTx.meta.postBalances;
+        if (preBalances && postBalances && preBalances.length > 1) {
+          const diff = (postBalances[1] - preBalances[1]) / 1e9;
+          if (diff > 0) {
+            claimedAmount = diff;
+            console.log(`[CASHOUT] Estimated claimed amount from balance change: ${claimedAmount} SOL`);
+          }
+        }
+      }
+
       const profit = claimedAmount - betAmount;
-      console.log(`[AUTO-CASHOUT] Claimed ${claimedAmount} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
+      console.log(`[CASHOUT] Claimed ${claimedAmount} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
 
       await storage.createTrade({
         originalTxSignature: `cashout:${originalBetSignature}`,
         copiedTxSignature: signature,
         status: 'success',
         amount: claimedAmount.toString(),
-        cashoutMultiplier: betAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
+        cashoutMultiplier: betAmount > 0 && claimedAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
         profit: profit.toFixed(6),
         errorMessage: null,
       });
     } catch (e: any) {
-      console.error(`[AUTO-CASHOUT] Claim failed:`, e.message);
+      console.error(`[CASHOUT] Cash out failed:`, e.message);
       await storage.createTrade({
         originalTxSignature: `cashout:${originalBetSignature}`,
         copiedTxSignature: null,
@@ -864,7 +913,7 @@ export class SolanaListener {
         amount: '0',
         cashoutMultiplier: null,
         profit: null,
-        errorMessage: `Auto-cashout failed: ${e.message?.slice(0, 300)}`,
+        errorMessage: `Cash out failed: ${e.message?.slice(0, 300)}`,
       });
     }
   }
@@ -886,6 +935,12 @@ export class SolanaListener {
   }
 
   stop() {
+    if (this.autoCashoutTimer) {
+      clearTimeout(this.autoCashoutTimer);
+      this.autoCashoutTimer = null;
+    }
+    this.pendingBet = null;
+    this.cashoutInProgress = false;
     if (this.subscriptionId !== null && this.connection) {
       this.connection.removeOnLogsListener(this.subscriptionId);
       this.subscriptionId = null;
