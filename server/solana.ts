@@ -1022,6 +1022,20 @@ export class SolanaListener {
 
       let claimedAmount = 0;
 
+      if (claimTx?.meta) {
+        console.log(`[DEBUG-CASHOUT] TX fetched. Fee: ${claimTx.meta.fee}, err: ${JSON.stringify(claimTx.meta.err)}`);
+        console.log(`[DEBUG-CASHOUT] preBalances: ${JSON.stringify(claimTx.meta.preBalances)}`);
+        console.log(`[DEBUG-CASHOUT] postBalances: ${JSON.stringify(claimTx.meta.postBalances)}`);
+        if (claimTx.meta.logMessages) {
+          console.log(`[DEBUG-CASHOUT] Log messages (${claimTx.meta.logMessages.length}):`);
+          for (const log of claimTx.meta.logMessages) {
+            console.log(`[DEBUG-CASHOUT]   ${log}`);
+          }
+        }
+      } else {
+        console.log(`[DEBUG-CASHOUT] claimTx is null or has no meta`);
+      }
+
       if (claimTx?.meta?.logMessages) {
         for (const log of claimTx.meta.logMessages) {
           const match = log.match(/(\d+)\s*[Ll]amports/);
@@ -1041,6 +1055,7 @@ export class SolanaListener {
         const txFee = claimTx.meta.fee || 0;
         if (preBalances && postBalances && preBalances.length > 0) {
           const walletDiff = (postBalances[0] - preBalances[0] + txFee) / 1e9;
+          console.log(`[DEBUG-CASHOUT] walletDiff: ${walletDiff} SOL (post[0]=${postBalances[0]} - pre[0]=${preBalances[0]} + fee=${txFee})`);
           if (walletDiff > 0) {
             claimedAmount = walletDiff;
             console.log(`[CASHOUT] Estimated claimed amount from balance change: ${claimedAmount} SOL`);
@@ -1048,8 +1063,8 @@ export class SolanaListener {
         }
       }
 
-      if (claimedAmount === 0 && !claimTx) {
-        console.log(`[WARN] Could not fetch TX data after 5 attempts — using bet amount as fallback for fee`);
+      if (claimedAmount === 0) {
+        console.log(`[WARN] Could not determine claimed amount — using bet amount as fallback for fee`);
         claimedAmount = betAmount;
       }
 
