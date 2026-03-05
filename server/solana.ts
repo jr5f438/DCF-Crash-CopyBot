@@ -632,7 +632,44 @@ export class SolanaListener {
     }
 
     const accountIndexes: number[] = dcfIx.accounts || dcfIx.accountKeyIndexes || [];
-    console.log(`[DEBUG] DCF instruction: ${accountIndexes.length} accounts, ${instructionData.length} bytes data`);
+    console.log(`[DEBUG] DCF instruction: ${accountIndexes.length} accounts, ${instructionData.length} bytes data, hex: ${instructionData.toString('hex')}`);
+
+    let targetBetLamports = 0;
+    let betAmountModified = false;
+
+    if (instructionData.length >= 18 && instructionData.subarray(0, 8).equals(JOIN_DISCRIMINATOR)) {
+      targetBetLamports = Number(instructionData.readBigUInt64LE(10));
+      const targetBetSol = targetBetLamports / 1e9;
+      const multiplier = Number(settings.multiplier) || 1.0;
+      const maxBetSol = Number(settings.maxBet) || 0.01;
+      let botBetSol = targetBetSol * multiplier;
+      if (botBetSol > maxBetSol) {
+        botBetSol = maxBetSol;
+      }
+      const botBetLamports = Math.round(botBetSol * 1e9);
+      console.log(`[BET] Target bet: ${targetBetSol} SOL × ${multiplier}x = ${(targetBetSol * multiplier).toFixed(6)} SOL → capped at ${botBetSol} SOL (max: ${maxBetSol} SOL)`);
+
+      instructionData = Buffer.from(instructionData);
+      instructionData.writeBigUInt64LE(BigInt(botBetLamports), 10);
+      betAmountModified = true;
+    } else {
+      const fee = meta.fee || 5000;
+      const preBalance = meta.preBalances?.[0] || 0;
+      const postBalance = meta.postBalances?.[0] || 0;
+      targetBetLamports = preBalance - postBalance - fee;
+      if (targetBetLamports > 0) {
+        const targetBetSol = targetBetLamports / 1e9;
+        console.log(`[BET] Target bet estimated from balance: ${targetBetSol} SOL (instruction data format unknown: ${instructionData.length} bytes)`);
+      }
+      console.log(`[WARN] Could not modify bet amount in instruction data — forwarding original bet amount`);
+    }
+
+    const multiplier = Number(settings.multiplier) || 1.0;
+    const maxBetSol = Number(settings.maxBet) || 0.01;
+    const targetBetSol = targetBetLamports / 1e9;
+    const betAmount = betAmountModified
+      ? Math.min(targetBetSol * multiplier, maxBetSol)
+      : targetBetSol > 0 ? targetBetSol : maxBetSol;
 
     const numStaticKeys = (message.staticAccountKeys || message.accountKeys || []).length;
     const header = message.header || { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 };
@@ -685,8 +722,6 @@ export class SolanaListener {
 
     const signerCount = keys.filter(k => k.isSigner).length;
     console.log(`[DEBUG] Account metas: ${keys.length} keys, ${signerCount} signer(s)`);
-
-    const betAmount = Number(settings.maxBet) || 0.01;
 
     const dcfInstruction = new TransactionInstruction({
       keys,
