@@ -285,7 +285,7 @@ export default function Dashboard() {
               </div>
               <div className="flex justify-between" data-testid="fee-profit">
                 <span>Performance Fee (on profits)</span>
-                <span className="text-primary/70 font-medium">2%</span>
+                <span className="text-primary/70 font-medium">3%</span>
               </div>
             </div>
             <p className="text-xs text-muted-foreground/60 mt-2">
