@@ -35,7 +35,6 @@ export default function Dashboard() {
   const [rpcApiKey, setRpcApiKey] = useState("");
   const [multiplier, setMultiplier] = useState("1.0");
   const [maxBet, setMaxBet] = useState("1.0");
-  const [autoCashoutDelay, setAutoCashoutDelay] = useState("5");
   const [botPrivateKey, setBotPrivateKey] = useState("");
 
   useEffect(() => {
@@ -44,7 +43,6 @@ export default function Dashboard() {
       setRpcApiKey(settings.rpcApiKey || "");
       setMultiplier(settings.multiplier || "1.0");
       setMaxBet(settings.maxBet || "1.0");
-      setAutoCashoutDelay(String(settings.autoCashoutDelay ?? 5));
     }
   }, [settings]);
 
@@ -54,7 +52,6 @@ export default function Dashboard() {
       rpcApiKey,
       multiplier,
       maxBet,
-      autoCashoutDelay: parseInt(autoCashoutDelay) || 5,
     };
     if (botPrivateKey) {
       update.botPrivateKey = botPrivateKey;
@@ -261,26 +258,6 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="cashoutDelay" className="text-xs font-mono uppercase text-muted-foreground">Fallback Cashout Delay (seconds)</Label>
-                <div className="relative">
-                  <Input 
-                    id="cashoutDelay" 
-                    type="number"
-                    min="1"
-                    max="120"
-                    step="1"
-                    value={autoCashoutDelay}
-                    onChange={(e) => setAutoCashoutDelay(e.target.value)}
-                    className="cyber-input font-mono"
-                    data-testid="input-cashout-delay"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-muted-foreground">sec</span>
-                </div>
-                <p className="text-[10px] text-muted-foreground/70 font-mono">
-                  Bot cashes out when the target does. If the target's cashout is missed, bot auto-cashes out after this delay as a safety net.
-                </p>
-              </div>
 
               <div className="pt-4 border-t border-primary/10">
                 <Button 

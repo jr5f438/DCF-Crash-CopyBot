@@ -37,11 +37,10 @@ Preferred communication style: Simple, everyday language.
 - **Program monitored**: `DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E` (DCF program)
 - **Bot wallet**: Loaded from dashboard-configured private key (stored in `bot_private_key` DB column), falling back to `SOLANA_PRIVATE_KEY` environment variable. Key is validated server-side before saving. Never returned in API responses (only `hasBotPrivateKey` boolean is exposed).
 - **Copy mechanism**: 
-  - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`) and stores as pending bet.
-  - **Cash Out (Claim)**: When target sends a Claim instruction (on-chain cash-out), bot immediately sends its own Claim for the same game_id. Claim priority: target's Claim event triggers immediate bot cashout. A configurable fallback timer (default 5s) auto-cashes out if the target's Claim is missed.
-  - **DistroRewards**: Dealer-settled batch TXs that distribute rewards after a round ends. Bot uses these to discover its player state PDA. Structure: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
-  - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from successful TXs, cached in memory)
-- **Fee system**: 0.5% fee on bet transactions (included as SOL transfer in same TX), 1% fee on cashout transactions (sent as separate TX after claim confirms). All fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`. Applied in all cashout paths: sendCashout, replicateClaim, handleDistroRewards.
+  - **Bet (Join) only**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`).
+  - **Cash Out disabled**: Bot does NOT auto-cashout or replicate Claim transactions. User must manually claim via the DCF Crash UI. Claim and DistroRewards events from the target are logged but not acted upon.
+  - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from historical TXs, cached in memory)
+- **Fee system**: 0.5% fee on bet transactions only. Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`. Cashout fees removed pending future PnL data integration from the Crash app.
 - **RPC support**: Configurable RPC URL with API key support for Helius, QuikNode, and generic providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 

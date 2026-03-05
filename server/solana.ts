@@ -8,13 +8,12 @@ import { storage } from "./storage";
 
 const DCF_PROGRAM_ID = new PublicKey("DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E");
 const COMPUTE_BUDGET_PROGRAM_ID = new PublicKey("ComputeBudget111111111111111111111111111111");
+const JOIN_DISCRIMINATOR = Buffer.from('ce37026a71dc11a3', 'hex');
 const CLAIM_DISCRIMINATOR = Buffer.from('3ec6d6c1d59f6cd2', 'hex');
 const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
-const JOIN_DISCRIMINATOR = Buffer.from('ce37026a71dc11a3', 'hex');
 
 const FEE_WALLET = new PublicKey("87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq");
 const BET_FEE_RATE = 0.005;
-const CASHOUT_FEE_RATE = 0.01;
 
 export class SolanaListener {
   private connection: Connection | null = null;
@@ -22,9 +21,6 @@ export class SolanaListener {
   private wallet: Keypair | null = null;
   private isProcessing = false;
   private botPlayerStatePda: PublicKey | null = null;
-  private pendingBet: { gameId: number; betAmount: number; betSignature: string } | null = null;
-  private autoCashoutTimer: ReturnType<typeof setTimeout> | null = null;
-  private cashoutInProgress = false;
 
   constructor() {
     this.initWalletFromEnv();
@@ -111,32 +107,13 @@ export class SolanaListener {
         const isDistroRewards = logString.includes("Instruction: DistroRewards") ||
                                 logString.includes("Program log: Sending rewards");
 
-        if (isClaim && this.wallet && !isDistroRewards) {
-          console.log(`[DETECT] Target Cash Out: ${logs.signature.slice(0, 20)}...`);
-          if (this.pendingBet && !this.cashoutInProgress) {
-            console.log(`[ACTION] Target cashed out! Immediately cashing out bot's bet...`);
-            if (this.autoCashoutTimer) {
-              clearTimeout(this.autoCashoutTimer);
-              this.autoCashoutTimer = null;
-              console.log(`[INFO] Cancelled fallback auto-cashout timer`);
-            }
-            const { gameId, betAmount, betSignature } = this.pendingBet;
-            this.cashoutInProgress = true;
-            this.sendCashout(gameId, betAmount, betSignature).catch(e => {
-              console.error(`[ERROR] Cash out failed:`, e.message);
-            }).finally(() => {
-              this.cashoutInProgress = false;
-              this.pendingBet = null;
-            });
-          } else if (!this.pendingBet) {
-            console.log(`[INFO] Target Claim detected but no pending bot bet to cash out`);
-          }
+        if (isClaim && !isDistroRewards) {
+          console.log(`[DETECT] Target Cash Out: ${logs.signature.slice(0, 20)}... (no bot cashout — disabled)`);
           return;
         }
 
-        if (isDistroRewards && this.wallet) {
-          console.log(`[DETECT] DistroRewards (dealer settlement): ${logs.signature.slice(0, 20)}...`);
-          this.extractBotPdaFromDistro(logs.signature).catch(() => {});
+        if (isDistroRewards) {
+          console.log(`[DETECT] DistroRewards: ${logs.signature.slice(0, 20)}... (ignored)`);
           return;
         }
 
@@ -203,320 +180,6 @@ export class SolanaListener {
         cashoutMultiplier: null,
         profit: null
       });
-    }
-  }
-
-  private async replicateClaim(targetSignature: string, settings: any) {
-    if (!this.connection || !this.wallet) return;
-
-    console.log(`[ACTION] Replicating Claim from TX: ${targetSignature.slice(0, 20)}...`);
-
-    try {
-      await new Promise(resolve => setTimeout(resolve, 1500));
-
-      let tx = await this.connection.getTransaction(targetSignature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
-
-      if (!tx || !tx.meta) {
-        console.log(`[WARN] Claim TX not available yet, retrying in 3s...`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        tx = await this.connection!.getTransaction(targetSignature, {
-          maxSupportedTransactionVersion: 0,
-          commitment: 'confirmed'
-        });
-      }
-
-      if (!tx || !tx.meta) {
-        console.log(`[ERROR] Could not fetch target Claim TX`);
-        return;
-      }
-
-      const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
-      const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
-      if (dcfIdx === -1) {
-        console.log(`[ERROR] DCF program not found in Claim TX`);
-        return;
-      }
-
-      const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
-                                    (tx.transaction.message as any).instructions;
-
-      let gameIdBytes: Buffer | null = null;
-      for (const ix of compiledInstructions) {
-        const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
-        if (progIdx !== dcfIdx) continue;
-
-        let data: Buffer;
-        if (typeof ix.data === 'string') {
-          data = Buffer.from(bs58.decode(ix.data));
-        } else {
-          data = Buffer.from(ix.data);
-        }
-
-        if (data.length === 10 && data.subarray(0, 8).equals(CLAIM_DISCRIMINATOR)) {
-          gameIdBytes = Buffer.from(data.subarray(8, 10));
-          const gameId = gameIdBytes.readUInt16LE(0);
-          console.log(`[DEBUG] Extracted game_id=${gameId} from target Claim`);
-          break;
-        }
-      }
-
-      if (!gameIdBytes) {
-        console.log(`[ERROR] Could not extract game_id from Claim TX`);
-        return;
-      }
-
-      const botPda = await this.findBotPlayerStatePda();
-      if (!botPda) {
-        console.log(`[ERROR] Could not find bot's player state PDA - cannot claim`);
-        return;
-      }
-
-      console.log(`[DEBUG] Using bot PDA: ${botPda.toBase58()}`);
-
-      const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
-
-      const claimInstruction = new TransactionInstruction({
-        keys: [
-          { pubkey: botPda, isSigner: false, isWritable: true },
-          { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        programId: DCF_PROGRAM_ID,
-        data: claimData,
-      });
-
-      const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
-      const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
-
-      const transaction = new Transaction();
-      transaction.add(computeUnitLimit);
-      transaction.add(computeUnitPrice);
-      transaction.add(claimInstruction);
-
-      console.log(`[EXEC] Sending Claim TX (3 accounts, 10B data)...`);
-
-      const signature = await sendAndConfirmTransaction(
-        this.connection,
-        transaction,
-        [this.wallet],
-        { commitment: 'confirmed', skipPreflight: true }
-      );
-
-      console.log(`[SUCCESS] Claim replicated! TX: ${signature}`);
-
-      const claimedAmount = await this.getClaimedAmountFromTx(signature);
-      const betAmount = this.pendingBet?.betAmount || 0;
-      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[INFO] Claim: claimed=${claimedAmount} SOL, bet=${betAmount}, PnL=${profit.toFixed(6)} SOL`);
-      if (profit > 0) {
-        console.log(`[FEE] Claim PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
-        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
-          console.error(`[FEE-ERROR] Claim fee transfer failed:`, e.message);
-        });
-      }
-
-    } catch (e: any) {
-      console.error(`[ERROR] Claim replication failed:`, e.message);
-    }
-  }
-
-  private async handleDistroRewards(distroSignature: string, settings: any) {
-    if (!this.connection || !this.wallet) return;
-
-    try {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      let tx = await this.connection.getTransaction(distroSignature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
-
-      if (!tx || !tx.meta) {
-        console.log(`[WARN] DistroRewards TX not available yet, retrying in 3s...`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        tx = await this.connection!.getTransaction(distroSignature, {
-          maxSupportedTransactionVersion: 0,
-          commitment: 'confirmed'
-        });
-      }
-
-      if (!tx || !tx.meta) {
-        console.log(`[ERROR] Could not fetch DistroRewards TX`);
-        return;
-      }
-
-      const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
-      const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
-      if (dcfIdx === -1) return;
-
-      const targetWallet = new PublicKey(settings.targetWallet);
-      const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
-                                    (tx.transaction.message as any).instructions;
-
-      let targetGameId: number | null = null;
-      let botPdaFromBatch: PublicKey | null = null;
-
-      for (const ix of compiledInstructions) {
-        const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
-        if (progIdx !== dcfIdx) continue;
-
-        const accountIdxs = ix.accounts || ix.accountKeyIndexes || [];
-        let data: Buffer;
-        if (typeof ix.data === 'string') {
-          data = Buffer.from(bs58.decode(ix.data));
-        } else {
-          data = Buffer.from(ix.data);
-        }
-
-        if (data.length === 28 && data.subarray(0, 8).equals(DISTRO_REWARDS_DISCRIMINATOR) && accountIdxs.length === 6) {
-          const playerWallet = allKeys[accountIdxs[3]];
-          const playerStatePda = allKeys[accountIdxs[1]];
-          const gameId = data.readUInt16LE(8);
-
-          if (playerWallet && playerWallet.equals(targetWallet) && targetGameId === null) {
-            targetGameId = gameId;
-            console.log(`[INFO] Found target in DistroRewards batch: game_id=${gameId}`);
-          }
-
-          if (playerWallet && playerWallet.equals(this.wallet.publicKey)) {
-            botPdaFromBatch = playerStatePda;
-            if (!this.botPlayerStatePda) {
-              this.botPlayerStatePda = botPdaFromBatch;
-              console.log(`[INFO] Discovered bot PDA from DistroRewards: ${botPdaFromBatch.toBase58()}`);
-            }
-          }
-        }
-      }
-
-      if (targetGameId === null) {
-        console.log(`[INFO] Target wallet not found in DistroRewards batch - not relevant`);
-        return;
-      }
-
-      const botPda = this.botPlayerStatePda || await this.findBotPlayerStatePda();
-      if (!botPda) {
-        console.log(`[ERROR] Could not find bot's player state PDA - cannot claim`);
-        return;
-      }
-
-      console.log(`[ACTION] Submitting bot Claim for game ${targetGameId} using PDA: ${botPda.toBase58()}`);
-
-      const gameIdBytes = Buffer.alloc(2);
-      gameIdBytes.writeUInt16LE(targetGameId, 0);
-      const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
-
-      const claimInstruction = new TransactionInstruction({
-        keys: [
-          { pubkey: botPda, isSigner: false, isWritable: true },
-          { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
-          { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        ],
-        programId: DCF_PROGRAM_ID,
-        data: claimData,
-      });
-
-      const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
-      const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
-
-      const transaction = new Transaction();
-      transaction.add(computeUnitLimit);
-      transaction.add(computeUnitPrice);
-      transaction.add(claimInstruction);
-
-      console.log(`[EXEC] Sending Claim TX for game ${targetGameId}...`);
-
-      const signature = await sendAndConfirmTransaction(
-        this.connection,
-        transaction,
-        [this.wallet],
-        { commitment: 'confirmed', skipPreflight: true }
-      );
-
-      console.log(`[SUCCESS] Claim submitted! TX: ${signature}`);
-
-      const claimedAmount = await this.getClaimedAmountFromTx(signature);
-      const betAmount = this.pendingBet?.betAmount || 0;
-      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[INFO] DistroRewards: claimed=${claimedAmount} SOL, bet=${betAmount}, PnL=${profit.toFixed(6)} SOL`);
-      if (profit > 0) {
-        console.log(`[FEE] DistroRewards PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
-        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
-          console.error(`[FEE-ERROR] DistroRewards fee transfer failed:`, e.message);
-        });
-      }
-
-      await storage.createTrade({
-        originalTxSignature: distroSignature,
-        copiedTxSignature: signature,
-        status: 'success',
-        amount: claimedAmount > 0 ? claimedAmount.toString() : '0',
-        cashoutMultiplier: null,
-        profit: claimedAmount > 0 ? claimedAmount.toString() : null,
-        errorMessage: null,
-      });
-
-    } catch (e: any) {
-      console.error(`[ERROR] Claim from DistroRewards failed:`, e.message);
-      await storage.createTrade({
-        originalTxSignature: distroSignature,
-        copiedTxSignature: null,
-        status: 'failed',
-        amount: '0',
-        cashoutMultiplier: null,
-        profit: null,
-        errorMessage: `Claim failed: ${e.message}`,
-      });
-    }
-  }
-
-  private async extractBotPdaFromDistro(signature: string) {
-    if (!this.connection || !this.wallet || this.botPlayerStatePda) return;
-
-    await new Promise(resolve => setTimeout(resolve, 3000));
-
-    let tx;
-    try {
-      tx = await this.connection.getTransaction(signature, {
-        maxSupportedTransactionVersion: 0,
-        commitment: 'confirmed'
-      });
-    } catch (e: any) {
-      console.log(`[WARN] Failed to fetch DistroRewards TX: ${e.message?.slice(0, 80)}`);
-      return;
-    }
-
-    if (!tx || !tx.meta) return;
-
-    const allKeys = this.resolveAllAccountKeys(tx.transaction.message, tx.meta);
-    const dcfIdx = allKeys.findIndex(k => k.equals(DCF_PROGRAM_ID));
-    if (dcfIdx === -1) return;
-
-    const compiledInstructions = (tx.transaction.message as any).compiledInstructions ||
-                                  (tx.transaction.message as any).instructions;
-
-    for (const ix of compiledInstructions) {
-      const progIdx = ix.programIdIndex !== undefined ? ix.programIdIndex : -1;
-      if (progIdx !== dcfIdx) continue;
-
-      const accountIdxs = ix.accounts || ix.accountKeyIndexes || [];
-      let data: Buffer;
-      if (typeof ix.data === 'string') {
-        data = Buffer.from(bs58.decode(ix.data));
-      } else {
-        data = Buffer.from(ix.data);
-      }
-
-      if (data.length === 28 && data.subarray(0, 8).equals(DISTRO_REWARDS_DISCRIMINATOR) && accountIdxs.length === 6) {
-        const playerWallet = allKeys[accountIdxs[3]];
-        if (playerWallet && playerWallet.equals(this.wallet.publicKey)) {
-          this.botPlayerStatePda = allKeys[accountIdxs[1]];
-          console.log(`[INFO] Found bot PDA from DistroRewards batch: ${this.botPlayerStatePda.toBase58()}`);
-          return;
-        }
-      }
     }
   }
 
@@ -820,58 +483,8 @@ export class SolanaListener {
 
     const gameId = this.extractGameIdFromJoinData(instructionData);
     if (gameId !== null) {
-      this.pendingBet = { gameId, betAmount, betSignature: targetSignature };
-      console.log(`[WAITING] Bet placed for game ${gameId} — waiting for target to Cash Out...`);
-
-      const autoCashoutDelay = settings.autoCashoutDelay ?? 5;
-      if (autoCashoutDelay > 0) {
-        if (this.autoCashoutTimer) clearTimeout(this.autoCashoutTimer);
-        this.autoCashoutTimer = setTimeout(() => {
-          if (this.pendingBet && !this.cashoutInProgress) {
-            console.log(`[FALLBACK] Target hasn't cashed out in ${autoCashoutDelay}s — auto-cashing out...`);
-            this.cashoutInProgress = true;
-            this.sendCashout(gameId, betAmount, targetSignature).catch(e => {
-              console.error(`[ERROR] Fallback cashout failed:`, e.message);
-            }).finally(() => {
-              this.cashoutInProgress = false;
-              this.pendingBet = null;
-            });
-          }
-        }, autoCashoutDelay * 1000);
-      }
-    } else {
-      console.log(`[WARN] Could not extract game_id from Join instruction — cannot track cashout`);
+      console.log(`[INFO] Bet placed for game ${gameId} — cashout disabled, user must claim manually`);
     }
-  }
-
-  private async getClaimedAmountFromTx(signature: string): Promise<number> {
-    if (!this.connection || !this.wallet) return 0;
-
-    for (let attempt = 1; attempt <= 5; attempt++) {
-      const delay = attempt === 1 ? 1000 : 2000;
-      await new Promise(resolve => setTimeout(resolve, delay));
-      try {
-        const tx = await this.connection.getTransaction(signature, {
-          maxSupportedTransactionVersion: 0,
-          commitment: 'confirmed'
-        });
-        if (!tx || !tx.meta) {
-          console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}/5: TX not available yet`);
-          continue;
-        }
-
-        const preBal = tx.meta.preBalances[0];
-        const postBal = tx.meta.postBalances[0];
-        const fee = tx.meta.fee;
-        const claimedAmount = (postBal - preBal + fee) / 1e9;
-        console.log(`[DEBUG] TX ${signature.slice(0,20)}... pre=${preBal/1e9}, post=${postBal/1e9}, fee=${fee/1e9}, claimed=${claimedAmount} SOL`);
-        return claimedAmount;
-      } catch (e: any) {
-        console.log(`[DEBUG] getClaimedAmountFromTx attempt ${attempt}/5 error: ${e.message?.slice(0, 100)}`);
-      }
-    }
-    console.log(`[WARN] Could not fetch TX details after 5 attempts for ${signature.slice(0,20)}...`);
-    return 0;
   }
 
   private createFeeInstruction(lamports: number): TransactionInstruction {
@@ -921,85 +534,6 @@ export class SolanaListener {
     return gameId;
   }
 
-  private async sendCashout(gameId: number, betAmount: number, originalBetSignature: string) {
-    if (!this.connection || !this.wallet) return;
-
-    const botPda = this.botPlayerStatePda || await this.findBotPlayerStatePda();
-    if (!botPda) {
-      console.log(`[CASHOUT] No bot PDA found — cannot cash out`);
-      return;
-    }
-
-    console.log(`[CASHOUT] Sending Claim for game ${gameId} using PDA: ${botPda.toBase58()}`);
-
-    const gameIdBytes = Buffer.alloc(2);
-    gameIdBytes.writeUInt16LE(gameId, 0);
-    const claimData = Buffer.concat([CLAIM_DISCRIMINATOR, gameIdBytes]);
-
-    const claimInstruction = new TransactionInstruction({
-      keys: [
-        { pubkey: botPda, isSigner: false, isWritable: true },
-        { pubkey: this.wallet.publicKey, isSigner: true, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      ],
-      programId: DCF_PROGRAM_ID,
-      data: claimData,
-    });
-
-    const computeUnitLimit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
-    const computeUnitPrice = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50000 });
-
-    const transaction = new Transaction();
-    transaction.add(computeUnitLimit);
-    transaction.add(computeUnitPrice);
-    transaction.add(claimInstruction);
-
-    try {
-      const signature = await sendAndConfirmTransaction(
-        this.connection,
-        transaction,
-        [this.wallet],
-        { commitment: 'confirmed', skipPreflight: true }
-      );
-
-      console.log(`[CASHOUT] Cash out TX confirmed: ${signature}`);
-
-      const claimedAmount = await this.getClaimedAmountFromTx(signature);
-      console.log(`[CASHOUT] Claimed amount from TX: ${claimedAmount} SOL (bet: ${betAmount})`);
-
-      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[CASHOUT] PnL: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL`);
-
-      if (profit > 0) {
-        console.log(`[FEE] Cashout PnL: ${profit.toFixed(6)} SOL, 1% fee: ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
-        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
-          console.error(`[FEE-ERROR] Cashout fee transfer failed:`, e.message);
-        });
-      }
-
-      await storage.createTrade({
-        originalTxSignature: `cashout:${originalBetSignature}`,
-        copiedTxSignature: signature,
-        status: 'success',
-        amount: (claimedAmount > 0 ? claimedAmount : 0).toString(),
-        cashoutMultiplier: betAmount > 0 && claimedAmount > 0 ? (claimedAmount / betAmount).toFixed(2) : null,
-        profit: profit.toFixed(6),
-        errorMessage: null,
-      });
-    } catch (e: any) {
-      console.error(`[CASHOUT] Cash out failed:`, e.message);
-      await storage.createTrade({
-        originalTxSignature: `cashout:${originalBetSignature}`,
-        copiedTxSignature: null,
-        status: 'failed',
-        amount: '0',
-        cashoutMultiplier: null,
-        profit: null,
-        errorMessage: `Cash out failed: ${e.message?.slice(0, 300)}`,
-      });
-    }
-  }
-
   private resolveAllAccountKeys(message: any, meta: any): PublicKey[] {
     const staticKeys: PublicKey[] = (message.staticAccountKeys || message.accountKeys || []).map(
       (k: any) => (typeof k === 'string' ? new PublicKey(k) : k)
@@ -1017,12 +551,6 @@ export class SolanaListener {
   }
 
   stop() {
-    if (this.autoCashoutTimer) {
-      clearTimeout(this.autoCashoutTimer);
-      this.autoCashoutTimer = null;
-    }
-    this.pendingBet = null;
-    this.cashoutInProgress = false;
     if (this.subscriptionId !== null && this.connection) {
       this.connection.removeOnLogsListener(this.subscriptionId);
       this.subscriptionId = null;
