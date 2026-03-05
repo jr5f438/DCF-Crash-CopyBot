@@ -41,7 +41,7 @@ Preferred communication style: Simple, everyday language.
   - **Cash Out**: Bot does NOT auto-cashout or replicate Claim transactions. User must manually claim via the DCF Crash UI. Claim and DistroRewards events from the target are logged but not acted upon.
   - **Cashout PnL Detection**: A second `onLogs` subscription monitors the bot wallet for Claim/DistroRewards TXs. When the user manually claims, the bot reads the TX's pre/post balances to calculate the payout, looks up the last bet amount from the trades DB, computes PnL, and sends a 1% fee if profitable.
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from historical TXs, cached in memory)
-- **Fee system**: 0.5% fee on bet transactions, 1% fee on cashout profit (PnL-only, no fee if no profit). Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`.
+- **Fee system**: 0.5% fee on bet transactions, 2% fee on cashout profit (PnL-only, no fee if no profit). Fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`.
 - **RPC support**: Configurable RPC URL with API key support for Helius, QuikNode, and generic providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 

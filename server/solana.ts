@@ -14,7 +14,7 @@ const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
 
 const FEE_WALLET = new PublicKey("87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq");
 const BET_FEE_RATE = 0.005;
-const CASHOUT_FEE_RATE = 0.01;
+const CASHOUT_FEE_RATE = 0.02;
 
 export class SolanaListener {
   private connection: Connection | null = null;
@@ -221,7 +221,7 @@ export class SolanaListener {
 
     if (profit > 0) {
       const feeAmount = profit * CASHOUT_FEE_RATE;
-      console.log(`[FEE] PnL fee: 1% of ${profit.toFixed(6)} = ${feeAmount.toFixed(6)} SOL`);
+      console.log(`[FEE] PnL fee: 2% of ${profit.toFixed(6)} = ${feeAmount.toFixed(6)} SOL`);
       this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout PnL").catch((e: any) => {
         console.error(`[FEE-ERROR] Cashout PnL fee transfer failed:`, e.message);
       });
