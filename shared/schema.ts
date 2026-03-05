@@ -11,6 +11,7 @@ export const settings = pgTable("settings", {
   multiplier: numeric("multiplier").notNull().default("1.0"),
   maxBet: numeric("max_bet").notNull().default("1.0"),
   autoCashoutDelay: integer("auto_cashout_delay").notNull().default(5),
+  botPrivateKey: text("bot_private_key"),
 });
 
 export const trades = pgTable("trades", {

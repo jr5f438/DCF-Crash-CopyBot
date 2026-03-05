@@ -17,7 +17,6 @@ export async function registerRoutes(
   app.get(api.settings.get.path, async (req, res) => {
     const config = await storage.getSettings();
     if (!config) {
-      // Return default config
       return res.json({
         id: 1,
         targetWallet: "8W76fpt2SVGqyCSmrEuBimz3BX4ozViNXViLxEbMNyg1",
@@ -27,20 +26,39 @@ export async function registerRoutes(
         multiplier: "1.0",
         maxBet: "1.0",
         autoCashoutDelay: 5,
+        botPrivateKey: null,
+        hasBotPrivateKey: false,
       });
     }
-    res.json(config);
+    const { botPrivateKey, ...safeConfig } = config;
+    res.json({ ...safeConfig, hasBotPrivateKey: !!botPrivateKey });
   });
 
   app.post(api.settings.update.path, async (req, res) => {
     try {
       const input = api.settings.update.input.parse(req.body);
+
+      if (input.botPrivateKey) {
+        try {
+          const bs58 = (await import("bs58")).default;
+          const { Keypair } = await import("@solana/web3.js");
+          Keypair.fromSecretKey(bs58.decode(input.botPrivateKey));
+        } catch {
+          return res.status(400).json({
+            message: "Invalid private key. Must be a valid base58-encoded Solana secret key.",
+            field: "botPrivateKey",
+          });
+        }
+      } else {
+        delete (input as any).botPrivateKey;
+      }
+
       const updated = await storage.updateSettings(input);
       
-      // Restart listener with new settings
       solanaListener.start().catch(console.error);
       
-      res.status(200).json(updated);
+      const { botPrivateKey, ...safeUpdated } = updated;
+      res.status(200).json({ ...safeUpdated, hasBotPrivateKey: !!botPrivateKey });
     } catch (err) {
       if (err instanceof z.ZodError) {
         return res.status(400).json({

@@ -35,7 +35,7 @@ Preferred communication style: Simple, everyday language.
 ### Solana Integration (`server/solana.ts`)
 - **SolanaListener class**: Subscribes to on-chain logs for a target wallet using `@solana/web3.js` WebSocket subscriptions
 - **Program monitored**: `DEALERKFspSo5RoXNnKAhRPhTcvJeqeEgAgZsNSjCx5E` (DCF program)
-- **Bot wallet**: Loaded from `SOLANA_PRIVATE_KEY` environment variable (base58-encoded secret key)
+- **Bot wallet**: Loaded from dashboard-configured private key (stored in `bot_private_key` DB column), falling back to `SOLANA_PRIVATE_KEY` environment variable. Key is validated server-side before saving. Never returned in API responses (only `hasBotPrivateKey` boolean is exposed).
 - **Copy mechanism**: 
   - **Bet (Join)**: Detects target's Join instructions, reconstructs with bot's wallet, applies multiplier/max bet. Extracts game_id from Join data bytes[8..10] (validated by JOIN_DISCRIMINATOR `ce37026a71dc11a3`) and stores as pending bet.
   - **Cash Out (Claim)**: When target sends a Claim instruction (on-chain cash-out), bot immediately sends its own Claim for the same game_id. Claim priority: target's Claim event triggers immediate bot cashout. A configurable fallback timer (default 5s) auto-cashes out if the target's Claim is missed.
@@ -48,7 +48,7 @@ Preferred communication style: Simple, everyday language.
 - **Database**: PostgreSQL via `DATABASE_URL` environment variable
 - **ORM**: Drizzle ORM with `drizzle-zod` for schema-to-validation integration
 - **Schema** (in `shared/schema.ts`):
-  - `settings` table: id, target_wallet, rpc_url, rpc_api_key, is_active, multiplier, max_bet, auto_cashout_delay
+  - `settings` table: id, target_wallet, rpc_url, rpc_api_key, is_active, multiplier, max_bet, auto_cashout_delay, bot_private_key
   - `trades` table: id, original_tx_signature, copied_tx_signature, status (success/failed/pending), amount, cashout_multiplier, profit, error_message, created_at
 - **Migrations**: Managed via `drizzle-kit push` (schema push approach, not migration files)
 - **Storage layer**: `DatabaseStorage` class in `server/storage.ts` implements `IStorage` interface

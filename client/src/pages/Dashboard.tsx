@@ -36,6 +36,7 @@ export default function Dashboard() {
   const [multiplier, setMultiplier] = useState("1.0");
   const [maxBet, setMaxBet] = useState("1.0");
   const [autoCashoutDelay, setAutoCashoutDelay] = useState("5");
+  const [botPrivateKey, setBotPrivateKey] = useState("");
 
   useEffect(() => {
     if (settings) {
@@ -48,13 +49,18 @@ export default function Dashboard() {
   }, [settings]);
 
   const handleSaveSettings = () => {
-    updateSettings({
+    const update: any = {
       targetWallet,
       rpcApiKey,
       multiplier,
       maxBet,
       autoCashoutDelay: parseInt(autoCashoutDelay) || 5,
-    });
+    };
+    if (botPrivateKey) {
+      update.botPrivateKey = botPrivateKey;
+    }
+    updateSettings(update);
+    setBotPrivateKey("");
   };
 
   const copyToClipboard = (text: string) => {
@@ -198,6 +204,27 @@ export default function Dashboard() {
                   />
                   <Zap className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
                 </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="botKey" className="text-xs font-mono uppercase text-muted-foreground">Bot Trading Wallet (Private Key)</Label>
+                <div className="relative">
+                  <Input 
+                    id="botKey" 
+                    type="password"
+                    value={botPrivateKey}
+                    onChange={(e) => setBotPrivateKey(e.target.value)}
+                    className="cyber-input font-mono text-xs pr-10"
+                    placeholder={(settings as any)?.hasBotPrivateKey ? "••••••••  (key saved — enter new to replace)" : "Base58 encoded private key..."}
+                    data-testid="input-bot-private-key"
+                  />
+                  <Wallet className="absolute right-3 top-2.5 w-4 h-4 text-muted-foreground opacity-50" />
+                </div>
+                <p className="text-[10px] text-muted-foreground/70 font-mono">
+                  {(settings as any)?.hasBotPrivateKey
+                    ? "Trading key is set. Enter a new key to replace it, or leave blank to keep current."
+                    : "Paste a base58-encoded Solana private key. The bot will trade from this wallet. Falls back to server env key if empty."}
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

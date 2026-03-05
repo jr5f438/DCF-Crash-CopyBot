@@ -23,6 +23,10 @@ export class SolanaListener {
   private cashoutInProgress = false;
 
   constructor() {
+    this.initWalletFromEnv();
+  }
+
+  private initWalletFromEnv() {
     if (process.env.SOLANA_PRIVATE_KEY) {
       try {
         this.wallet = Keypair.fromSecretKey(bs58.decode(process.env.SOLANA_PRIVATE_KEY));
@@ -33,10 +37,27 @@ export class SolanaListener {
     }
   }
 
+  private initWalletFromKey(privateKey: string) {
+    try {
+      this.wallet = Keypair.fromSecretKey(bs58.decode(privateKey));
+      this.botPlayerStatePda = null;
+      console.log(`[SYSTEM] Bot wallet loaded from dashboard key: ${this.wallet.publicKey.toBase58()}`);
+    } catch (e) {
+      console.error("[ERROR] Invalid private key from settings, falling back to env var");
+      this.initWalletFromEnv();
+    }
+  }
+
   async start() {
     this.stop();
     const settings = await storage.getSettings();
     if (!settings || !settings.isActive) return;
+
+    if (settings.botPrivateKey) {
+      this.initWalletFromKey(settings.botPrivateKey);
+    } else {
+      this.initWalletFromEnv();
+    }
 
     let fullRpcUrl = settings.rpcUrl;
     if (settings.rpcApiKey) {
