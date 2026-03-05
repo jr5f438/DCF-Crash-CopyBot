@@ -41,6 +41,7 @@ Preferred communication style: Simple, everyday language.
   - **Cash Out (Claim)**: When target sends a Claim instruction (on-chain cash-out), bot immediately sends its own Claim for the same game_id. Claim priority: target's Claim event triggers immediate bot cashout. A configurable fallback timer (default 5s) auto-cashes out if the target's Claim is missed.
   - **DistroRewards**: Dealer-settled batch TXs that distribute rewards after a round ends. Bot uses these to discover its player state PDA. Structure: 28 bytes = 8 disc + 2 game_id + 2 room_id + 4 round + 12 reward data; Accounts: [0]=room, [1]=player_PDA, [2]=vault, [3]=player_wallet, [4]=dealer, [5]=system_program
   - **Bot PDA**: `3kVTzXbbHRDqRSstQgJGa29J9wQvCFkaWFyAbJvErKKX` (discovered from successful TXs, cached in memory)
+- **Fee system**: 0.5% fee on bet transactions (included as SOL transfer in same TX), 1% fee on cashout transactions (sent as separate TX after claim confirms). All fees go to `87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq`. Applied in all cashout paths: sendCashout, replicateClaim, handleDistroRewards.
 - **RPC support**: Configurable RPC URL with API key support for Helius, QuikNode, and generic providers
 - **Lifecycle**: Starts/stops based on `isActive` setting; restarts when settings change
 

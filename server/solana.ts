@@ -12,6 +12,10 @@ const CLAIM_DISCRIMINATOR = Buffer.from('3ec6d6c1d59f6cd2', 'hex');
 const DISTRO_REWARDS_DISCRIMINATOR = Buffer.from('bfa40a4349283cfe', 'hex');
 const JOIN_DISCRIMINATOR = Buffer.from('ce37026a71dc11a3', 'hex');
 
+const FEE_WALLET = new PublicKey("87r5M9jLNDogshBokdRDXSbpu7a5oKNt7TAFdh558doq");
+const BET_FEE_RATE = 0.005;
+const CASHOUT_FEE_RATE = 0.01;
+
 export class SolanaListener {
   private connection: Connection | null = null;
   private subscriptionId: number | null = null;
@@ -318,6 +322,10 @@ export class SolanaListener {
         }
       }
 
+      if (claimedAmount && claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch(() => {});
+      }
+
     } catch (e: any) {
       console.error(`[ERROR] Claim replication failed:`, e.message);
     }
@@ -451,6 +459,10 @@ export class SolanaListener {
             console.log(`[INFO] Claimed ${claimedAmount} SOL from game ${targetGameId}`);
           }
         }
+      }
+
+      if (claimedAmount && claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch(() => {});
       }
 
       await storage.createTrade({
@@ -758,7 +770,12 @@ export class SolanaListener {
       console.log(`[DEBUG] Preserved ${preInstructions.length} compute budget instructions`);
     }
 
-    const allInstructions = [...preInstructions, dcfInstruction];
+    const betFeeLamports = Math.round(betAmount * BET_FEE_RATE * 1e9);
+    const feeInstruction = betFeeLamports > 0 ? this.createFeeInstruction(betFeeLamports) : null;
+    const allInstructions = [...preInstructions, dcfInstruction, ...(feeInstruction ? [feeInstruction] : [])];
+    if (feeInstruction) {
+      console.log(`[FEE] Bet fee: ${(betAmount * BET_FEE_RATE).toFixed(6)} SOL (${(BET_FEE_RATE * 100).toFixed(1)}% of ${betAmount} SOL)`);
+    }
     let signature: string;
 
     if (isVersioned && hasALTs && message.addressTableLookups?.length > 0) {
@@ -842,6 +859,39 @@ export class SolanaListener {
       }
     } else {
       console.log(`[WARN] Could not extract game_id from Join instruction — cannot track cashout`);
+    }
+  }
+
+  private createFeeInstruction(lamports: number): TransactionInstruction {
+    return SystemProgram.transfer({
+      fromPubkey: this.wallet!.publicKey,
+      toPubkey: FEE_WALLET,
+      lamports,
+    });
+  }
+
+  private async sendFeeTransfer(amountSol: number, feeRate: number, label: string) {
+    if (!this.connection || !this.wallet) return;
+    const feeLamports = Math.round(amountSol * feeRate * 1e9);
+    if (feeLamports <= 0) return;
+
+    try {
+      const feeTx = new Transaction();
+      feeTx.add(
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 50000 }),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 10000 }),
+        this.createFeeInstruction(feeLamports)
+      );
+
+      const sig = await sendAndConfirmTransaction(
+        this.connection,
+        feeTx,
+        [this.wallet],
+        { commitment: 'confirmed', skipPreflight: true }
+      );
+      console.log(`[FEE] ${label} fee ${(amountSol * feeRate).toFixed(6)} SOL sent → ${sig.slice(0, 20)}...`);
+    } catch (e: any) {
+      console.error(`[FEE] ${label} fee transfer failed: ${e.message?.slice(0, 200)}`);
     }
   }
 
@@ -930,6 +980,10 @@ export class SolanaListener {
             console.log(`[CASHOUT] Estimated claimed amount from balance change: ${claimedAmount} SOL`);
           }
         }
+      }
+
+      if (claimedAmount > 0) {
+        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch(() => {});
       }
 
       const profit = claimedAmount - betAmount;
