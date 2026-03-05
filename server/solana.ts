@@ -634,23 +634,26 @@ export class SolanaListener {
     const accountIndexes: number[] = dcfIx.accounts || dcfIx.accountKeyIndexes || [];
     console.log(`[DEBUG] DCF instruction: ${accountIndexes.length} accounts, ${instructionData.length} bytes data, hex: ${instructionData.toString('hex')}`);
 
-    const fee = meta.fee || 5000;
-    const preBalance = meta.preBalances?.[0] || 0;
-    const postBalance = meta.postBalances?.[0] || 0;
-    const targetBetLamports = Math.max(0, preBalance - postBalance - fee);
-    const targetBetSol = targetBetLamports / 1e9;
+    const multiplier = Number(settings.multiplier) || 1.0;
     const maxBetSol = Number(settings.maxBet) || 0.01;
+    let betAmount = maxBetSol;
 
-    if (targetBetSol > 0) {
-      console.log(`[BET] Target bet: ${targetBetSol} SOL (from balance change)`);
-      if (targetBetSol > maxBetSol) {
-        console.log(`[WARN] Target bet ${targetBetSol} SOL exceeds max bet ${maxBetSol} SOL — bot will bet same amount as target (DCF uses fixed bet per instruction)`);
+    if (instructionData.length >= 20 && instructionData.subarray(0, 8).equals(JOIN_DISCRIMINATOR)) {
+      const targetBetLamports = Number(instructionData.readBigUInt64LE(12));
+      const targetBetSol = targetBetLamports / 1e9;
+      let botBetSol = targetBetSol * multiplier;
+      if (botBetSol > maxBetSol) {
+        botBetSol = maxBetSol;
       }
-    } else {
-      console.log(`[BET] Could not determine target bet from balance — proceeding with instruction copy`);
-    }
+      const botBetLamports = Math.round(botBetSol * 1e9);
+      console.log(`[BET] Target bet: ${targetBetSol} SOL × ${multiplier}x = ${(targetBetSol * multiplier).toFixed(6)} SOL → final: ${botBetSol} SOL (max: ${maxBetSol} SOL)`);
 
-    const betAmount = targetBetSol > 0 ? targetBetSol : maxBetSol;
+      instructionData = Buffer.from(instructionData);
+      instructionData.writeBigUInt64LE(BigInt(botBetLamports), 12);
+      betAmount = botBetSol;
+    } else {
+      console.log(`[WARN] Could not parse bet amount from instruction data (${instructionData.length} bytes) — forwarding unchanged`);
+    }
 
     const numStaticKeys = (message.staticAccountKeys || message.accountKeys || []).length;
     const header = message.header || { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 };
