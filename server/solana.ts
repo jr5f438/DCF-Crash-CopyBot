@@ -315,8 +315,12 @@ export class SolanaListener {
       const claimedAmount = netChange + txFeeEstimate;
       console.log(`[INFO] Claim balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
 
-      if (claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
+      const betAmount = this.pendingBet?.betAmount || 0;
+      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
+      console.log(`[INFO] Claim PnL: ${profit.toFixed(6)} SOL (claimed: ${claimedAmount > 0 ? claimedAmount : 0}, bet: ${betAmount})`);
+      if (profit > 0) {
+        console.log(`[FEE] Claim PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
+        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Claim").catch((e: any) => {
           console.error(`[FEE-ERROR] Claim fee transfer failed:`, e.message);
         });
       }
@@ -448,8 +452,12 @@ export class SolanaListener {
       const claimedAmount = netChange + txFeeEstimate;
       console.log(`[INFO] DistroRewards balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
 
-      if (claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
+      const betAmount = this.pendingBet?.betAmount || 0;
+      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
+      console.log(`[INFO] DistroRewards PnL: ${profit.toFixed(6)} SOL (claimed: ${claimedAmount > 0 ? claimedAmount : 0}, bet: ${betAmount})`);
+      if (profit > 0) {
+        console.log(`[FEE] DistroRewards PnL fee: 1% of ${profit.toFixed(6)} = ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
+        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "DistroRewards Claim").catch((e: any) => {
           console.error(`[FEE-ERROR] DistroRewards fee transfer failed:`, e.message);
         });
       }
@@ -951,14 +959,15 @@ export class SolanaListener {
       const claimedAmount = netChange + txFeeEstimate;
       console.log(`[CASHOUT] Net balance change: ${netChange} SOL, estimated claimed: ${claimedAmount > 0 ? claimedAmount : 0} SOL`);
 
-      if (claimedAmount > 0) {
-        this.sendFeeTransfer(claimedAmount, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
+      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
+      console.log(`[CASHOUT] Claimed ${claimedAmount > 0 ? claimedAmount : 0} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
+
+      if (profit > 0) {
+        console.log(`[FEE] Cashout PnL: ${profit.toFixed(6)} SOL, 1% fee: ${(profit * CASHOUT_FEE_RATE).toFixed(6)} SOL`);
+        this.sendFeeTransfer(profit, CASHOUT_FEE_RATE, "Cashout").catch((e: any) => {
           console.error(`[FEE-ERROR] Cashout fee transfer failed:`, e.message);
         });
       }
-
-      const profit = (claimedAmount > 0 ? claimedAmount : 0) - betAmount;
-      console.log(`[CASHOUT] Claimed ${claimedAmount > 0 ? claimedAmount : 0} SOL (bet: ${betAmount}, profit: ${profit > 0 ? '+' : ''}${profit.toFixed(6)} SOL)`);
 
       await storage.createTrade({
         originalTxSignature: `cashout:${originalBetSignature}`,
