@@ -634,42 +634,24 @@ export class SolanaListener {
     const accountIndexes: number[] = dcfIx.accounts || dcfIx.accountKeyIndexes || [];
     console.log(`[DEBUG] DCF instruction: ${accountIndexes.length} accounts, ${instructionData.length} bytes data, hex: ${instructionData.toString('hex')}`);
 
-    let targetBetLamports = 0;
-    let betAmountModified = false;
+    const fee = meta.fee || 5000;
+    const preBalance = meta.preBalances?.[0] || 0;
+    const postBalance = meta.postBalances?.[0] || 0;
+    const targetBetLamports = Math.max(0, preBalance - postBalance - fee);
+    const targetBetSol = targetBetLamports / 1e9;
+    const maxBetSol = Number(settings.maxBet) || 0.01;
 
-    if (instructionData.length >= 18 && instructionData.subarray(0, 8).equals(JOIN_DISCRIMINATOR)) {
-      targetBetLamports = Number(instructionData.readBigUInt64LE(10));
-      const targetBetSol = targetBetLamports / 1e9;
-      const multiplier = Number(settings.multiplier) || 1.0;
-      const maxBetSol = Number(settings.maxBet) || 0.01;
-      let botBetSol = targetBetSol * multiplier;
-      if (botBetSol > maxBetSol) {
-        botBetSol = maxBetSol;
+    if (targetBetSol > 0) {
+      console.log(`[BET] Target bet: ${targetBetSol} SOL (from balance change)`);
+      if (targetBetSol > maxBetSol) {
+        console.log(`[SKIP] Target bet ${targetBetSol} SOL exceeds max bet ${maxBetSol} SOL — skipping this trade`);
+        return;
       }
-      const botBetLamports = Math.round(botBetSol * 1e9);
-      console.log(`[BET] Target bet: ${targetBetSol} SOL × ${multiplier}x = ${(targetBetSol * multiplier).toFixed(6)} SOL → capped at ${botBetSol} SOL (max: ${maxBetSol} SOL)`);
-
-      instructionData = Buffer.from(instructionData);
-      instructionData.writeBigUInt64LE(BigInt(botBetLamports), 10);
-      betAmountModified = true;
     } else {
-      const fee = meta.fee || 5000;
-      const preBalance = meta.preBalances?.[0] || 0;
-      const postBalance = meta.postBalances?.[0] || 0;
-      targetBetLamports = preBalance - postBalance - fee;
-      if (targetBetLamports > 0) {
-        const targetBetSol = targetBetLamports / 1e9;
-        console.log(`[BET] Target bet estimated from balance: ${targetBetSol} SOL (instruction data format unknown: ${instructionData.length} bytes)`);
-      }
-      console.log(`[WARN] Could not modify bet amount in instruction data — forwarding original bet amount`);
+      console.log(`[BET] Could not determine target bet from balance — proceeding with instruction copy`);
     }
 
-    const multiplier = Number(settings.multiplier) || 1.0;
-    const maxBetSol = Number(settings.maxBet) || 0.01;
-    const targetBetSol = targetBetLamports / 1e9;
-    const betAmount = betAmountModified
-      ? Math.min(targetBetSol * multiplier, maxBetSol)
-      : targetBetSol > 0 ? targetBetSol : maxBetSol;
+    const betAmount = targetBetSol > 0 ? targetBetSol : maxBetSol;
 
     const numStaticKeys = (message.staticAccountKeys || message.accountKeys || []).length;
     const header = message.header || { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 };
